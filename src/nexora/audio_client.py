@@ -24,7 +24,7 @@ class NexoraAudioClient:
         self,
         base_url: str = "http://127.0.0.1:32080",
         api_key: Optional[str] = None,
-        asr_model: str = "whisper-large-v3",
+        asr_model: str = "asr",
         tts_model: str = "tts",
         tts_voice: str = "default",
         timeout_seconds: int = 600,

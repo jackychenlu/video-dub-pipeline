@@ -23,7 +23,8 @@ ffmpeg 合成（軟字幕或燒錄硬字幕）→ videos/output/
 YouTube（OAuth）／Bilibili（Cookie＋CSRF）── 成功紀錄存 SQLite，同影片同語言不重複上傳
 ```
 
-> nexora-core 的 `/v1/audio/transcriptions`、`/v1/audio/speech` 尚在開發中；在那之前 ASR、TTS 步驟會回 404 而讓任務失敗，翻譯可單獨測試。
+> 語音轉文字走 nexora-core 的 `asr` 別名（Groq Whisper）。文字轉語音的 `tts` 別名在 nexora-core 沒有預設路由（沒有免費又支援中文的供應商），
+> 要先在 nexora-core 管理後台加 SPEECH 路由，並把 `NEXORA_TTS_VOICE` 設成該供應商的音色；沒設時 TTS 步驟回 503 讓任務失敗。
 
 ## 需求
 
@@ -44,7 +45,7 @@ start.bat        # Windows
 |------|------|
 | `NEXORA_API_KEY` | nexora-core 管理後台 `/admin/` 建立的 key |
 | `NEXORA_MODEL` | 翻譯用模型，預設 `smart` |
-| `NEXORA_ASR_MODEL`、`NEXORA_TTS_MODEL`、`NEXORA_TTS_VOICE` | 語音模型與音色 |
+| `NEXORA_ASR_MODEL`、`NEXORA_TTS_MODEL`、`NEXORA_TTS_VOICE` | 語音模型（預設 nexora-core 的 `asr`、`tts` 別名）與音色 |
 | `YOUTUBE_*` | 見 [docs/YOUTUBE_API_SETUP.md](docs/YOUTUBE_API_SETUP.md) |
 | `BILIBILI_COOKIE`、`BILIBILI_CSRF` | 見 [docs/BILIBILI_API_SETUP.md](docs/BILIBILI_API_SETUP.md) |
 
