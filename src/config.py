@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     # 處理參數
     default_target_lang: str = Field(default="zh-TW", alias="DEFAULT_TARGET_LANG")
     ffmpeg_hard_subtitles: bool = Field(default=False, alias="FFMPEG_HARD_SUBTITLES")
+    ffmpeg_video_codec: str = Field(default="libx264", alias="FFMPEG_VIDEO_CODEC")
+    translate_batch_size: int = Field(default=60, alias="TRANSLATE_BATCH_SIZE")
 
     # 目錄
     input_dir: str = Field(default="./videos/input", alias="INPUT_DIR")

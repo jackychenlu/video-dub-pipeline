@@ -103,16 +103,32 @@ class NexoraTranslator:
         return await self._call_nexora(prompt)
 
     async def translate_segments(
-        self, segments: List[Dict[str, Any]], target_lang: str = "zh-TW"
+        self, segments: List[Dict[str, Any]], target_lang: str = "zh-TW", batch_size: int = 60
     ) -> List[Dict[str, Any]]:
-        """批次翻譯字幕片段，保留時間軸"""
-        source_text = "\n".join(f"[{i}] {seg.get('text', '').strip()}" for i, seg in enumerate(segments))
-        translated = await self.translate(source_text, target_lang)
-        result = parse_translation(translated, segments)
-        missing = sum(1 for s, r in zip(segments, result) if s.get("text", "").strip() and not r["target_text"])
-        if missing:
-            logger.warning(f"{missing}/{len(segments)} 個片段沒有譯文")
+        """分批翻譯字幕片段，保留時間軸；某批缺譯文會重試一次，仍缺就報錯"""
+        result: List[Dict[str, Any]] = []
+        for offset in range(0, len(segments), batch_size):
+            batch = segments[offset:offset + batch_size]
+            result.extend(await self._translate_batch(batch, offset, target_lang))
         return result
+
+    async def _translate_batch(
+        self, batch: List[Dict[str, Any]], offset: int, target_lang: str, attempts: int = 2
+    ) -> List[Dict[str, Any]]:
+        # 編號從 0 起算，讓模型看到的編號跟 parse_translation 對回的位置一致
+        source_text = "\n".join(f"[{i}] {seg.get('text', '').strip()}" for i, seg in enumerate(batch))
+        missing: List[int] = []
+        for attempt in range(1, attempts + 1):
+            translated = await self.translate(source_text, target_lang)
+            parsed = parse_translation(translated, batch)
+            missing = [
+                offset + i for i, (s, r) in enumerate(zip(batch, parsed))
+                if s.get("text", "").strip() and not r["target_text"]
+            ]
+            if not missing:
+                return parsed
+            logger.warning(f"第 {attempt} 次翻譯缺 {len(missing)} 段譯文（片段 {missing[:5]}…）")
+        raise TranslationError(f"片段 {offset}–{offset + len(batch) - 1} 重試後仍缺 {len(missing)} 段譯文")
 
     async def _call_nexora(self, prompt: str) -> str:
         session = await self._get_session()

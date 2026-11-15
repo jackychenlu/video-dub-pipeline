@@ -5,6 +5,7 @@ Video Dub Pipeline - 單元測試（不需要 nexora-core 在跑；HTTP 用假�
 
 import io
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -19,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from src.db import models  # noqa: E402
 from src.db.models import (  # noqa: E402
     TaskStatus, add_upload_record, create_task, find_successful_upload, get_session,
-    init_db, update_task_status,
+    has_completed_task, init_db, update_task_status,
 )
 from src.nexora.audio_client import NexoraAudioClient, NexoraError  # noqa: E402
 from src.pipeline import (  # noqa: E402
@@ -119,6 +120,44 @@ class TestNexoraTranslator:
         assert seen["auth"] == "Bearer k-123"
         assert seen["body"]["model"] == "smart"
         assert "[0] Hi" in seen["body"]["messages"][1]["content"]
+
+    async def test_batches_and_retries_missing(self, aiohttp_server, tmp_path):
+        calls = []
+
+        async def chat(request):
+            prompt = (await request.json())["messages"][1]["content"]
+            lines = [l for l in prompt.splitlines() if re.match(r"^\[\d+\] ", l)]
+            calls.append(len(lines))
+            # 第二次呼叫（第二批第一次）故意漏最後一段，觸發重試
+            if len(calls) == 2:
+                lines = lines[:-1]
+            return web.json_response({"choices": [{"message": {"content": "\n".join(
+                f"{l}|||譯{l.split('] ', 1)[1]}" for l in lines)}}]})
+
+        server = await _fake_server(aiohttp_server, [("POST", "/v1/chat/completions", chat)])
+        t = NexoraTranslator(str(server.make_url("")), "smart", None, tmp_path / "none.yaml",
+                             prompt_path=tmp_path / "none.txt")
+        segs = [{"start": i, "end": i + 1, "text": f"s{i}"} for i in range(5)]
+        try:
+            out = await t.translate_segments(segs, batch_size=3)
+        finally:
+            await t.close()
+        assert calls == [3, 2, 2]
+        assert [s["target_text"] for s in out] == [f"譯s{i}" for i in range(5)]
+        assert [s["start"] for s in out] == list(range(5))
+
+    async def test_still_missing_after_retry_raises(self, aiohttp_server, tmp_path):
+        async def chat(request):
+            return web.json_response({"choices": [{"message": {"content": "[0] a|||甲"}}]})
+
+        server = await _fake_server(aiohttp_server, [("POST", "/v1/chat/completions", chat)])
+        t = NexoraTranslator(str(server.make_url("")), "smart", None, tmp_path / "none.yaml")
+        try:
+            with pytest.raises(TranslationError, match="仍缺 1 段"):
+                await t.translate_segments([{"start": 0, "end": 1, "text": "a"},
+                                            {"start": 1, "end": 2, "text": "b"}])
+        finally:
+            await t.close()
 
     async def test_error_raises_instead_of_writing_placeholder(self, aiohttp_server, tmp_path):
         async def chat(request):
@@ -234,19 +273,33 @@ class TestDubAudio:
 
 
 class TestFFmpegMuxer:
-    def test_cmd_build_soft_subs(self):
-        cmd = FFmpegMuxer(hard_subtitles=False)._build_cmd(
-            Path("in.mp4"), Path("dub.wav"), Path("sub.srt"), Path("out.mp4"),
-            keep_original_audio=False, subtitle_lang="zh-TW",
-        )
-        assert "mov_text" in cmd and "-map" in cmd
+    @staticmethod
+    def _inputs(cmd):
+        return [cmd[i + 1] for i, a in enumerate(cmd) if a == "-i"]
 
-    def test_cmd_build_hard_subs(self):
-        cmd = " ".join(FFmpegMuxer(hard_subtitles=True)._build_cmd(
+    def test_cmd_build_soft_subs_inputs_in_order(self):
+        for codec in ("libx264", "h264_nvenc"):
+            cmd = FFmpegMuxer(hard_subtitles=False, video_codec=codec)._build_cmd(
+                Path("in.mp4"), Path("dub.wav"), Path("sub.srt"), Path("out.mp4"),
+                keep_original_audio=False, subtitle_lang="zh-TW",
+            )
+            assert self._inputs(cmd) == ["in.mp4", "dub.wav", "sub.srt"]
+            assert "-map" in cmd and "2:s" in cmd and "mov_text" in cmd
+            assert "-hwaccel_output_format" not in cmd
+            assert ("-hwaccel" in cmd) == (codec == "h264_nvenc")
+            assert cmd[-1] == "out.mp4"
+
+    def test_cmd_build_hard_subs_uses_vf_on_mapped_video(self):
+        cmd = FFmpegMuxer(hard_subtitles=True)._build_cmd(
             Path("in.mp4"), Path("dub.wav"), Path("sub.ass"), Path("out.mp4"),
             keep_original_audio=False, subtitle_lang="zh-TW",
-        ))
-        assert "subtitles=" in cmd and "mov_text" not in cmd
+        )
+        assert self._inputs(cmd) == ["in.mp4", "dub.wav"]
+        assert cmd[cmd.index("-vf") + 1] == "subtitles=filename='sub.ass'"
+        assert "-filter_complex" not in cmd and "mov_text" not in cmd and "2:s" not in cmd
+
+    def test_escape_windows_path(self):
+        assert FFmpegMuxer.escape_filter_path(Path(r"D:\out\it's.ass")) == r"D\:/out/it\'s.ass"
 
 
 # ===========================
@@ -263,6 +316,13 @@ class TestDatabase:
             assert t.status == TaskStatus.COMPLETED
             assert t.result == {"output_video": "x.mp4"}
             assert t.started_at is not None and t.completed_at is not None
+
+    def test_has_completed_task(self):
+        t = create_task("C:/v/b.mp4", "zh-TW")
+        assert not has_completed_task("C:/v/b.mp4", "zh-TW")
+        update_task_status(t.id, TaskStatus.COMPLETED)
+        assert has_completed_task("C:/v/b.mp4", "zh-TW")
+        assert not has_completed_task("C:/v/b.mp4", "en")
 
     def test_successful_upload_is_found_failed_is_not(self):
         t1 = create_task("C:/v/a.mp4", "zh-TW")

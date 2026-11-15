@@ -28,7 +28,7 @@ YouTube（OAuth）／Bilibili（Cookie＋CSRF）── 成功紀錄存 SQLite，
 ## 需求
 
 - Python 3.14
-- ffmpeg（在 PATH；`h264_nvenc` 需要 NVIDIA 顯卡，沒有的話改 `FFmpegMuxer(video_codec="libx264")`）
+- ffmpeg（在 PATH；預設 `libx264` 編碼，有 NVIDIA 顯卡可設 `FFMPEG_VIDEO_CODEC=h264_nvenc` 加速）
 - nexora-core 運行中（預設 `http://127.0.0.1:32080`）與一把 API key
 
 ## 安裝

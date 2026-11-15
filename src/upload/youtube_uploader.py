@@ -4,6 +4,7 @@ YouTube Uploader - YouTube Data API v3 上傳模組
 支援 OAuth 2.0、斷點續傳、自動重試
 """
 
+import asyncio
 import os
 import json
 import logging
@@ -153,7 +154,8 @@ class YouTubeUploader:
 
         while response is None:
             try:
-                status, response = request.next_chunk()
+                # googleapiclient 是同步 I/O，丟到執行緒避免卡住事件迴圈
+                status, response = await asyncio.to_thread(request.next_chunk)
                 if status:
                     progress = int(status.progress() * 100)
                     logger.info(f"  上傳進度: {progress}%")

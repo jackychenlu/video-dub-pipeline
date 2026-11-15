@@ -136,7 +136,7 @@ class VideoDubPipeline:
         self.translator = NexoraTranslator(
             settings.nexora_base_url, model or settings.nexora_model, settings.nexora_api_key, GLOSSARY_PATH,
         )
-        self.muxer = FFmpegMuxer(hard_subtitles=hard_subtitles)
+        self.muxer = FFmpegMuxer(hard_subtitles=hard_subtitles, video_codec=settings.ffmpeg_video_codec)
 
         self.uploaders: Dict[str, Any] = {}
         if "youtube" in self.upload_platforms:
@@ -149,6 +149,10 @@ class VideoDubPipeline:
     async def close(self):
         await self.audio.close()
         await self.translator.close()
+        for uploader in self.uploaders.values():
+            close = getattr(uploader, "close", None)
+            if close is not None:
+                await close()
 
     async def process_video(self, input_path: Path, output_dir: Path) -> dict:
         """處理單支影片；每次處理都建一筆任務紀錄"""
@@ -172,7 +176,9 @@ class VideoDubPipeline:
 
             update_task_status(task_id, TaskStatus.PROCESSING, "翻譯進行中")
             logger.info("步驟 2/5: 翻譯中...")
-            bilingual = await self.translator.translate_segments(segments, self.target_lang)
+            bilingual = await self.translator.translate_segments(
+                segments, self.target_lang, batch_size=settings.translate_batch_size
+            )
 
             logger.info("步驟 3/5: 產生字幕檔...")
             srt_path = output_dir / f"{video_name}.{self.target_lang}.srt"
@@ -230,10 +236,14 @@ class VideoDubPipeline:
                 continue
 
             title = f"{video_name} ({self.target_lang})"
+            extra = {}
+            if platform == "youtube":
+                extra = {"language": self.target_lang, "default_audio_language": self.target_lang}
             try:
                 result = await uploader.upload(
                     final_video, title=title,
                     description=f"Auto-dubbed via Video Dub Pipeline\nTarget: {self.target_lang}",
+                    **extra,
                 )
             except Exception as e:
                 result = {"error": str(e)}

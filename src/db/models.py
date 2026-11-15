@@ -136,6 +136,15 @@ def update_task_status(task_id: int, status: TaskStatus, message: Optional[str] 
         session.commit()
 
 
+def has_completed_task(input_path: str, target_lang: str) -> bool:
+    with get_session() as session:
+        return session.query(Task.id).filter(
+            Task.input_path == input_path,
+            Task.target_lang == target_lang,
+            Task.status == TaskStatus.COMPLETED,
+        ).first() is not None
+
+
 def find_successful_upload(input_path: str, target_lang: str, platform: str) -> Optional[UploadRecord]:
     with get_session() as session:
         return (

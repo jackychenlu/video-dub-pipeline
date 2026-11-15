@@ -18,8 +18,8 @@ class FFmpegMuxer:
     def __init__(
         self,
         hard_subtitles: bool = False,
-        use_hwaccel: bool = True,
-        video_codec: str = "h264_nvenc",  # 或 libx264
+        use_hwaccel: bool = True,  # 只在 video_codec 是 *_nvenc 時生效
+        video_codec: str = "libx264",  # 有 NVIDIA 顯卡可改 h264_nvenc
         audio_codec: str = "aac",
         crf: int = 23,
         preset: str = "medium"
@@ -94,35 +94,26 @@ class FFmpegMuxer:
         keep_original_audio: bool,
         subtitle_lang: str
     ) -> list:
-        """建構 FFmpeg 指令"""
+        """建構 FFmpeg 指令：輸入 0=影片、1=配音、2=字幕（僅軟字幕）"""
         cmd = ["ffmpeg", "-y"]  # 覆寫輸出
 
-        # 硬體加速
-        if self.use_hwaccel:
-            cmd += ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
+        # 硬體解碼：只在用 NVENC 編碼時開；不指定 -hwaccel_output_format，
+        # 解碼後的影格回到系統記憶體，subtitles 等 CPU 濾鏡才吃得到
+        if self.use_hwaccel and "nvenc" in self.video_codec:
+            cmd += ["-hwaccel", "cuda"]
 
-        # 輸入：影片
-        cmd += ["-i", str(video_path)]
+        cmd += ["-i", str(video_path), "-i", str(audio_path)]
 
-        # 輸入：配音音軌
-        cmd += ["-i", str(audio_path)]
-
-        # 字幕濾鏡
-        filter_complex = []
-        map_args = []
+        filter_args = []
+        map_args = ["-map", "0:v", "-map", "1:a"]
 
         if self.hard_subtitles:
-            # 硬字幕：燒錄進畫面
-            # 需要將字幕路徑轉義（Windows 路徑特殊處理）
-            sub_path = str(subtitle_path).replace(":", r"\:").replace("\\", "/")
-            filter_complex.append(f"subtitles='{sub_path}'")
-            map_args += ["-map", "0:v", "-map", "1:a"]
+            # 硬字幕：燒錄進畫面；-vf 作用在對應出去的 0:v
+            filter_args = ["-vf", f"subtitles=filename='{self.escape_filter_path(subtitle_path)}'"]
         else:
-            # 軟字幕：獨立軌道
-            map_args += ["-map", "0:v", "-map", "1:a", "-map", f"{2}:s"]
-            # 需要第三個輸入作為字幕
-            cmd.insert(3, "-i")  # 在第二個 -i 後插入
-            cmd.insert(4, str(subtitle_path))
+            # 軟字幕：第三個輸入當字幕軌
+            cmd += ["-i", str(subtitle_path)]
+            map_args += ["-map", "2:s"]
 
         # 原音軌處理
         if keep_original_audio:
@@ -162,17 +153,16 @@ class FFmpegMuxer:
         if not self.hard_subtitles:
             cmd += ["-c:s", "mov_text"]
 
-        # 濾鏡
-        if filter_complex:
-            cmd += ["-filter_complex", ";".join(filter_complex)]
-
-        # 映射
+        cmd += filter_args
         cmd += map_args
-
-        # 輸出
         cmd += [str(output_path)]
 
         return cmd
+
+    @staticmethod
+    def escape_filter_path(path: Path) -> str:
+        """subtitles 濾鏡的路徑轉義：先把反斜線換成 /，再轉義 : 與 '"""
+        return str(path).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
 
     def extract_audio(self, video_path: Path, output_path: Path, sample_rate: int = 16000) -> bool:
         """從影片提取單聲道音訊（供 ASR 使用）；.mp3 用 32kbps 壓縮，控制上傳大小"""
