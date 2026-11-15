@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     nexora_base_url: str = Field(default="http://127.0.0.1:32080", alias="NEXORA_BASE_URL")
     nexora_api_key: Optional[str] = Field(default=None, alias="NEXORA_API_KEY")
     nexora_model: str = Field(default="smart", alias="NEXORA_MODEL")
-    nexora_asr_model: str = Field(default="whisper-large-v3", alias="NEXORA_ASR_MODEL")
+    nexora_asr_model: str = Field(default="asr", alias="NEXORA_ASR_MODEL")
     nexora_tts_model: str = Field(default="tts", alias="NEXORA_TTS_MODEL")
     nexora_tts_voice: str = Field(default="default", alias="NEXORA_TTS_VOICE")
 
