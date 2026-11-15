@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""
+Video Dub Pipeline - 主管線入口
+流程：抽音訊 → ASR → 翻譯 → 字幕 → TTS → 合成 → 上傳（ASR、翻譯、TTS 都呼叫 nexora-core）
+"""
+
+import argparse
+import asyncio
+import io
+import logging
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import numpy as np
+import soundfile as sf
+
+from src.config import GLOSSARY_PATH, settings
+from src.db.models import (
+    TaskStatus, add_upload_record, create_task, find_successful_upload, init_db,
+    update_task_status,
+)
+from src.nexora.audio_client import NexoraAudioClient
+from src.translation.nexora_translator import NexoraTranslator
+from src.video.ffmpeg_muxer import FFmpegMuxer
+
+logger = logging.getLogger(__name__)
+
+VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".flv", ".m4v"}
+DUB_SAMPLE_RATE = 24000
+
+
+def setup_logging(log_file: str = "logs/pipeline.log"):
+    Path(log_file).parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler(log_file, encoding="utf-8")],
+    )
+
+
+def to_mono_float(data: np.ndarray) -> np.ndarray:
+    data = np.asarray(data, dtype=np.float32)
+    return data.mean(axis=1) if data.ndim > 1 else data
+
+
+def resample(data: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarray:
+    """線性內插重採樣（語音配音用已足夠）"""
+    if orig_sr == target_sr or len(data) == 0:
+        return data
+    n_out = int(round(len(data) * target_sr / orig_sr))
+    x_old = np.linspace(0.0, 1.0, num=len(data), endpoint=False)
+    x_new = np.linspace(0.0, 1.0, num=n_out, endpoint=False)
+    return np.interp(x_new, x_old, data).astype(np.float32)
+
+
+def place_on_timeline(clips: List[tuple], sample_rate: int) -> np.ndarray:
+    """把 (start 秒, 音訊) 依序排到時間軸上；前一段太長時往後順延，不截斷"""
+    parts: List[np.ndarray] = []
+    cursor = 0
+    for start, audio in clips:
+        start_sample = int(round(start * sample_rate))
+        if start_sample > cursor:
+            parts.append(np.zeros(start_sample - cursor, dtype=np.float32))
+            cursor = start_sample
+        parts.append(audio)
+        cursor += len(audio)
+    return np.concatenate(parts) if parts else np.zeros(sample_rate, dtype=np.float32)
+
+
+def format_srt_time(seconds: float) -> str:
+    total_ms = int(round(seconds * 1000))
+    h, rem = divmod(total_ms, 3_600_000)
+    m, rem = divmod(rem, 60_000)
+    s, ms = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def format_ass_time(seconds: float) -> str:
+    total_cs = int(round(seconds * 100))
+    h, rem = divmod(total_cs, 360_000)
+    m, rem = divmod(rem, 6000)
+    s, cs = divmod(rem, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+ASS_HEADER = """[Script Info]
+Title: Video Dub Pipeline
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Microsoft JhengHei,48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,20,20,20,1
+Style: Bilingual,Microsoft JhengHei,36,&H00FFFF00,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,20,20,60,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+
+def write_srt(segments: List[dict], path: Path):
+    with open(path, "w", encoding="utf-8") as f:
+        for i, seg in enumerate(segments, 1):
+            text = seg.get("bilingual_text", seg.get("text", ""))
+            f.write(f"{i}\n{format_srt_time(seg['start'])} --> {format_srt_time(seg['end'])}\n{text}\n\n")
+
+
+def write_ass(segments: List[dict], path: Path):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(ASS_HEADER)
+        for seg in segments:
+            text = seg.get("bilingual_text", seg.get("text", ""))
+            style = "Bilingual" if "\n" in text else "Default"
+            text = text.replace("\n", "\\N")
+            f.write(
+                f"Dialogue: 0,{format_ass_time(seg['start'])},{format_ass_time(seg['end'])},{style},,0,0,0,,{text}\n"
+            )
+
+
+class VideoDubPipeline:
+    """端到端影片配音管線"""
+
+    def __init__(self, target_lang: str = "zh-TW", hard_subtitles: bool = False,
+                 upload_platforms: Optional[List[str]] = None, model: Optional[str] = None):
+        self.target_lang = target_lang
+        self.hard_subtitles = hard_subtitles
+        self.upload_platforms = upload_platforms or []
+
+        self.audio = NexoraAudioClient(
+            settings.nexora_base_url, settings.nexora_api_key,
+            settings.nexora_asr_model, settings.nexora_tts_model, settings.nexora_tts_voice,
+        )
+        self.translator = NexoraTranslator(
+            settings.nexora_base_url, model or settings.nexora_model, settings.nexora_api_key, GLOSSARY_PATH,
+        )
+        self.muxer = FFmpegMuxer(hard_subtitles=hard_subtitles, video_codec=settings.ffmpeg_video_codec)
+
+        self.uploaders: Dict[str, Any] = {}
+        if "youtube" in self.upload_platforms:
+            from src.upload.youtube_uploader import YouTubeUploader
+            self.uploaders["youtube"] = YouTubeUploader()
+        if "bilibili" in self.upload_platforms:
+            from src.upload.bilibili_uploader import BilibiliUploader
+            self.uploaders["bilibili"] = BilibiliUploader()
+
+    async def close(self):
+        await self.audio.close()
+        await self.translator.close()
+        for uploader in self.uploaders.values():
+            close = getattr(uploader, "close", None)
+            if close is not None:
+                await close()
+
+    async def process_video(self, input_path: Path, output_dir: Path) -> dict:
+        """處理單支影片；每次處理都建一筆任務紀錄"""
+        video_name = input_path.stem
+        input_key = str(input_path.resolve())
+        task_id = create_task(input_key, self.target_lang).id
+        logger.info(f"開始處理: {video_name} (Task #{task_id})")
+
+        try:
+            update_task_status(task_id, TaskStatus.PROCESSING, "ASR 進行中")
+            logger.info("步驟 1/5: ASR 轉錄中...")
+            with tempfile.TemporaryDirectory() as tmp:
+                audio_path = Path(tmp) / f"{video_name}.mp3"
+                if not self.muxer.extract_audio(input_path, audio_path):
+                    raise RuntimeError("抽取音訊失敗")
+                asr_result = await self.audio.transcribe(audio_path)
+            segments = asr_result["segments"]
+            logger.info(f"  偵測語言: {asr_result['language']}, 片段數: {len(segments)}")
+            if not segments:
+                raise RuntimeError("ASR 沒有辨識出任何片段")
+
+            update_task_status(task_id, TaskStatus.PROCESSING, "翻譯進行中")
+            logger.info("步驟 2/5: 翻譯中...")
+            bilingual = await self.translator.translate_segments(
+                segments, self.target_lang, batch_size=settings.translate_batch_size
+            )
+
+            logger.info("步驟 3/5: 產生字幕檔...")
+            srt_path = output_dir / f"{video_name}.{self.target_lang}.srt"
+            ass_path = output_dir / f"{video_name}.{self.target_lang}.ass"
+            write_srt(bilingual, srt_path)
+            write_ass(bilingual, ass_path)
+
+            update_task_status(task_id, TaskStatus.PROCESSING, "TTS 配音中")
+            logger.info("步驟 4/5: 語音合成中...")
+            dub_audio_path = output_dir / f"{video_name}.dub.wav"
+            await self._synthesize_dub(bilingual, dub_audio_path)
+
+            update_task_status(task_id, TaskStatus.PROCESSING, "影片合成中")
+            logger.info("步驟 5/5: 影片合成中...")
+            final_video = output_dir / f"{video_name}.{self.target_lang}.mp4"
+            if not self.muxer.mux(
+                video_path=input_path, audio_path=dub_audio_path,
+                subtitle_path=ass_path if self.hard_subtitles else srt_path, output_path=final_video,
+            ):
+                raise RuntimeError("ffmpeg 合成失敗")
+            logger.info(f"完成: {final_video}")
+
+            uploads = await self._upload(task_id, input_key, video_name, final_video)
+
+            result = {
+                "output_video": str(final_video), "subtitle_srt": str(srt_path),
+                "subtitle_ass": str(ass_path), "dub_audio": str(dub_audio_path), "uploads": uploads,
+            }
+            update_task_status(task_id, TaskStatus.COMPLETED, "完成", result)
+            return {"success": True, **result}
+
+        except Exception as e:
+            logger.exception(f"處理失敗: {video_name}")
+            update_task_status(task_id, TaskStatus.FAILED, str(e))
+            return {"success": False, "error": str(e)}
+
+    async def _synthesize_dub(self, segments: List[dict], output_path: Path):
+        """逐段合成，依字幕起始時間排到時間軸上"""
+        clips = []
+        for seg in segments:
+            text = (seg.get("target_text") or "").strip()
+            if not text:
+                continue
+            data, sr = sf.read(io.BytesIO(await self.audio.synthesize(text)))
+            clips.append((seg["start"], resample(to_mono_float(data), sr, DUB_SAMPLE_RATE)))
+        sf.write(str(output_path), place_on_timeline(clips, DUB_SAMPLE_RATE), DUB_SAMPLE_RATE)
+
+    async def _upload(self, task_id: int, input_key: str, video_name: str, final_video: Path) -> dict:
+        results = {}
+        for platform, uploader in self.uploaders.items():
+            previous = find_successful_upload(input_key, self.target_lang, platform)
+            if previous:
+                logger.info(f"  {platform}: 已上傳過，略過（{previous.url}）")
+                results[platform] = {"skipped": True, "url": previous.url}
+                continue
+
+            title = f"{video_name} ({self.target_lang})"
+            extra = {}
+            if platform == "youtube":
+                extra = {"language": self.target_lang, "default_audio_language": self.target_lang}
+            try:
+                result = await uploader.upload(
+                    final_video, title=title,
+                    description=f"Auto-dubbed via Video Dub Pipeline\nTarget: {self.target_lang}",
+                    **extra,
+                )
+            except Exception as e:
+                result = {"error": str(e)}
+
+            if result.get("error"):
+                logger.error(f"  {platform} 上傳失敗: {result['error']}")
+                add_upload_record(task_id, platform, title=title, status="failed",
+                                  error=str(result["error"]), raw=result)
+            else:
+                logger.info(f"  {platform}: {result.get('url', 'success')}")
+                add_upload_record(task_id, platform,
+                                  platform_video_id=result.get("video_id") or result.get("bvid"),
+                                  url=result.get("url"), title=title, status="success", raw=result)
+            results[platform] = result
+        return results
+
+
+def collect_videos(input_path: Path) -> List[Path]:
+    if input_path.is_dir():
+        return sorted(p for p in input_path.iterdir() if p.suffix.lower() in VIDEO_EXTS)
+    return [input_path]
+
+
+async def main():
+    parser = argparse.ArgumentParser(description="Video Dub Pipeline")
+    parser.add_argument("--input", "-i", required=True, help="輸入影片路徑或目錄")
+    parser.add_argument("--output", "-o", default=settings.output_dir, help="輸出目錄")
+    parser.add_argument("--lang", "-l", default=settings.default_target_lang, help="目標語言")
+    parser.add_argument("--upload", "-u", default="", help="上傳平台 (youtube,bilibili)")
+    parser.add_argument("--hard-subs", action="store_true", default=settings.ffmpeg_hard_subtitles,
+                        help="燒錄硬字幕")
+    parser.add_argument("--model", default=None, help="nexora-core 翻譯模型（預設 NEXORA_MODEL）")
+    args = parser.parse_args()
+
+    setup_logging()
+    init_db()
+
+    output_dir = Path(args.output)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    pipeline = VideoDubPipeline(
+        target_lang=args.lang, hard_subtitles=args.hard_subs,
+        upload_platforms=[p.strip() for p in args.upload.split(",") if p.strip()], model=args.model,
+    )
+    try:
+        for video in collect_videos(Path(args.input)):
+            await pipeline.process_video(video, output_dir)
+    finally:
+        await pipeline.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
