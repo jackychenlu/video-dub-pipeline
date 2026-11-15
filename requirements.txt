@@ -1,0 +1,31 @@
+# Video Dub Pipeline - 依賴套件（Python 3.14；ASR、翻譯、TTS 都呼叫 nexora-core，不在本機跑模型）
+
+# HTTP（nexora-core、Bilibili）
+aiohttp>=3.13
+aiofiles>=24.1
+
+# YouTube Data API v3
+google-api-python-client>=2.180
+google-auth-httplib2>=0.2
+google-auth-oauthlib>=1.2
+
+# 本機狀態（SQLite）
+sqlalchemy>=2.0.40
+
+# 配音音軌
+soundfile>=0.13
+numpy>=2.3
+
+# 設定
+python-dotenv>=1.1
+pydantic>=2.11
+pydantic-settings>=2.10
+PyYAML>=6.0.2
+
+# 目錄監控
+watchdog>=6.0
+
+# 測試
+pytest>=8.4
+pytest-aiohttp>=1.1
+pytest-asyncio>=1.1

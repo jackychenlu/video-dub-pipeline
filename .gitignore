@@ -1,0 +1,66 @@
+# Video Dub Pipeline - Git 忽略規則
+
+# 環境變數與密鑰
+.env
+.env.local
+.env.*.local
+config/.env
+*.pem
+*.key
+*.crt
+
+# Token 快取
+tokens/
+*.token.json
+*.pickle
+
+# 本機狀態（SQLite）
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# 影片檔案（體積大）
+videos/input/*
+videos/output/*
+!videos/input/.gitkeep
+!videos/output/.gitkeep
+
+# 日誌
+logs/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# 虛擬環境
+venv/
+env/
+.venv/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 作業系統
+.DS_Store
+Thumbs.db
+
+
+# 測試輸出
+test_output/
+demo_output_*.wav
+demo_output_*.mp3
