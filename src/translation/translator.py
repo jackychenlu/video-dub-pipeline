@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Nexora Translator - 透過 nexora-core /v1/chat/completions 翻譯字幕
+Translator - 透過 OpenAI 相容 API /v1/chat/completions 翻譯字幕
 支援術語表（config/glossary.yaml）、雙語對照、依編號對回片段
 """
 
@@ -27,7 +27,7 @@ _DEFAULT_PROMPT = """你是專業字幕翻譯專家。請將以下逐句內容�
 
 
 class TranslationError(RuntimeError):
-    """nexora-core 翻譯失敗"""
+    """翻譯 API 呼叫失敗"""
 
 
 def load_glossary(path: Path, limit: int = 100) -> str:
@@ -66,13 +66,13 @@ def parse_translation(translated: str, segments: List[Dict[str, Any]]) -> List[D
     return result
 
 
-class NexoraTranslator:
-    """nexora-core 翻譯客戶端（OpenAI 相容 API）"""
+class Translator:
+    """翻譯客戶端（OpenAI 相容 API）"""
 
     def __init__(
         self,
-        base_url: str = "http://127.0.0.1:32080",
-        model: str = "smart",
+        base_url: str = "https://api.openai.com",
+        model: str = "gpt-4o-mini",
         api_key: Optional[str] = None,
         glossary_path: Path = Path("config/glossary.yaml"),
         prompt_path: Path = Path("prompts/translation.txt"),
@@ -100,7 +100,7 @@ class NexoraTranslator:
         prompt = self._prompt_template.format(
             target_lang=target_lang, glossary=glossary, source_text=text
         )
-        return await self._call_nexora(prompt)
+        return await self._call_api(prompt)
 
     async def translate_segments(
         self, segments: List[Dict[str, Any]], target_lang: str = "zh-TW", batch_size: int = 60
@@ -130,7 +130,7 @@ class NexoraTranslator:
             logger.warning(f"第 {attempt} 次翻譯缺 {len(missing)} 段譯文（片段 {missing[:5]}…）")
         raise TranslationError(f"片段 {offset}–{offset + len(batch) - 1} 重試後仍缺 {len(missing)} 段譯文")
 
-    async def _call_nexora(self, prompt: str) -> str:
+    async def _call_api(self, prompt: str) -> str:
         session = await self._get_session()
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         payload = {
@@ -147,11 +147,11 @@ class NexoraTranslator:
             f"{self.base_url}/v1/chat/completions", headers=headers, json=payload
         ) as resp:
             if resp.status != 200:
-                raise TranslationError(f"nexora-core 翻譯失敗 ({resp.status}): {await resp.text()}")
+                raise TranslationError(f"翻譯 API 失敗 ({resp.status}): {await resp.text()}")
             data = await resp.json()
         content = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
         if not content.strip():
-            raise TranslationError("nexora-core 回傳空內容")
+            raise TranslationError("翻譯 API 回傳空內容")
         return content.strip()
 
 
@@ -161,14 +161,14 @@ if __name__ == "__main__":
 
     from src.config import GLOSSARY_PATH, settings
 
-    parser = argparse.ArgumentParser(description="nexora-core 翻譯測試")
+    parser = argparse.ArgumentParser(description="翻譯測試（OpenAI 相容 API）")
     parser.add_argument("text", help="待翻譯文字")
     parser.add_argument("--lang", default="zh-TW", help="目標語言")
     args = parser.parse_args()
 
     async def run():
-        translator = NexoraTranslator(
-            settings.nexora_base_url, settings.nexora_model, settings.nexora_api_key, GLOSSARY_PATH
+        translator = Translator(
+            settings.api_base_url, settings.chat_model, settings.api_key, GLOSSARY_PATH
         )
         try:
             print(await translator.translate(f"[0] {args.text}", target_lang=args.lang))

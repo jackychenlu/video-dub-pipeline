@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Video Dub Pipeline - 主管線入口
-流程：抽音訊 → ASR → 翻譯 → 字幕 → TTS → 合成 → 上傳（ASR、翻譯、TTS 都呼叫 nexora-core）
+流程：抽音訊 → ASR → 翻譯 → 字幕 → TTS → 合成 → 上傳（ASR、翻譯、TTS 都呼叫 OpenAI 相容 API）
 """
 
 import argparse
@@ -21,8 +21,8 @@ from src.db.models import (
     TaskStatus, add_upload_record, create_task, find_successful_upload, init_db,
     update_task_status,
 )
-from src.nexora.audio_client import NexoraAudioClient
-from src.translation.nexora_translator import NexoraTranslator
+from src.audio.audio_client import AudioClient
+from src.translation.translator import Translator
 from src.video.ffmpeg_muxer import FFmpegMuxer
 
 logger = logging.getLogger(__name__)
@@ -129,12 +129,12 @@ class VideoDubPipeline:
         self.hard_subtitles = hard_subtitles
         self.upload_platforms = upload_platforms or []
 
-        self.audio = NexoraAudioClient(
-            settings.nexora_base_url, settings.nexora_api_key,
-            settings.nexora_asr_model, settings.nexora_tts_model, settings.nexora_tts_voice,
+        self.audio = AudioClient(
+            settings.api_base_url, settings.api_key,
+            settings.asr_model, settings.tts_model, settings.tts_voice,
         )
-        self.translator = NexoraTranslator(
-            settings.nexora_base_url, model or settings.nexora_model, settings.nexora_api_key, GLOSSARY_PATH,
+        self.translator = Translator(
+            settings.api_base_url, model or settings.chat_model, settings.api_key, GLOSSARY_PATH,
         )
         self.muxer = FFmpegMuxer(hard_subtitles=hard_subtitles, video_codec=settings.ffmpeg_video_codec)
 
@@ -275,7 +275,7 @@ async def main():
     parser.add_argument("--upload", "-u", default="", help="上傳平台 (youtube,bilibili)")
     parser.add_argument("--hard-subs", action="store_true", default=settings.ffmpeg_hard_subtitles,
                         help="燒錄硬字幕")
-    parser.add_argument("--model", default=None, help="nexora-core 翻譯模型（預設 NEXORA_MODEL）")
+    parser.add_argument("--model", default=None, help="翻譯模型（預設 CHAT_MODEL）")
     args = parser.parse_args()
 
     setup_logging()

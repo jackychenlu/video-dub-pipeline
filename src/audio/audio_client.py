@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-nexora-core 語音客戶端（OpenAI 相容 API）
+語音客戶端（OpenAI 相容 API）
 
 - ASR：POST /v1/audio/transcriptions（multipart，verbose_json 取得逐段時間軸）
 - TTS：POST /v1/audio/speech（JSON，回傳音訊位元組）
@@ -15,18 +15,18 @@ import aiohttp
 logger = logging.getLogger(__name__)
 
 
-class NexoraError(RuntimeError):
-    """nexora-core 回應非 200"""
+class AudioApiError(RuntimeError):
+    """語音 API 回應非 200"""
 
 
-class NexoraAudioClient:
+class AudioClient:
     def __init__(
         self,
-        base_url: str = "http://127.0.0.1:32080",
+        base_url: str = "https://api.openai.com",
         api_key: Optional[str] = None,
-        asr_model: str = "asr",
-        tts_model: str = "tts",
-        tts_voice: str = "default",
+        asr_model: str = "whisper-1",
+        tts_model: str = "tts-1",
+        tts_voice: str = "alloy",
         timeout_seconds: int = 600,
     ):
         self.base_url = base_url.rstrip("/")
@@ -65,7 +65,7 @@ class NexoraAudioClient:
                 f"{self.base_url}/v1/audio/transcriptions", data=form, headers=self._headers()
             ) as resp:
                 if resp.status != 200:
-                    raise NexoraError(f"ASR 失敗 ({resp.status}): {await resp.text()}")
+                    raise AudioApiError(f"ASR 失敗 ({resp.status}): {await resp.text()}")
                 data = await resp.json()
 
         segments = [
@@ -91,7 +91,7 @@ class NexoraAudioClient:
             f"{self.base_url}/v1/audio/speech", json=payload, headers=self._headers()
         ) as resp:
             if resp.status != 200:
-                raise NexoraError(f"TTS 失敗 ({resp.status}): {await resp.text()}")
+                raise AudioApiError(f"TTS 失敗 ({resp.status}): {await resp.text()}")
             return await resp.read()
 
 
@@ -102,7 +102,7 @@ if __name__ == "__main__":
 
     from src.config import settings
 
-    parser = argparse.ArgumentParser(description="nexora-core 語音端點測試")
+    parser = argparse.ArgumentParser(description="語音端點測試（OpenAI 相容 API）")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_asr = sub.add_parser("asr", help="轉錄音訊檔")
     p_asr.add_argument("audio")
@@ -113,9 +113,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     async def run():
-        client = NexoraAudioClient(
-            settings.nexora_base_url, settings.nexora_api_key,
-            settings.nexora_asr_model, settings.nexora_tts_model, settings.nexora_tts_voice,
+        client = AudioClient(
+            settings.api_base_url, settings.api_key,
+            settings.asr_model, settings.tts_model, settings.tts_voice,
         )
         try:
             if args.cmd == "asr":

@@ -1,6 +1,6 @@
 # 待辦需求
 
-本專案沒有 Trello 看板，待辦需求記在這裡，格式照 D 單章節（目的／分析／開發／測試／參考資料）。
+待辦需求記在這裡，每項含目的／分析／開發／測試／參考資料。
 做完的項目從本檔移除，歷程看 git。
 
 ---
@@ -9,7 +9,7 @@
 
 ### 目的
 
-壞檔或純音訊檔要等到抽音訊、甚至 ASR 和翻譯都跑完才失敗，浪費 nexora-core 額度與時間。要在處理一開始就擋下，並給出看得懂的錯誤訊息。
+壞檔或純音訊檔要等到抽音訊、甚至 ASR 和翻譯都跑完才失敗，浪費 API 額度與時間。要在處理一開始就擋下，並給出看得懂的錯誤訊息。
 
 ### 分析
 
@@ -36,7 +36,7 @@
 
 ---
 
-## nexora-core 呼叫加上重試與退避
+## API 呼叫加上重試與退避
 
 ### 目的
 
@@ -44,9 +44,9 @@ ASR、翻譯、TTS 呼叫遇到暫時性錯誤（429、5xx、連線中斷）時�
 
 ### 分析
 
-- `src/nexora/audio_client.py` 的 `transcribe`／`synthesize`：狀態碼不是 200 就丟 `NexoraError`，沒有重試；只有整體逾時（600 秒）
-- `src/translation/nexora_translator.py`：`_translate_batch` 只在「譯文缺段」時重試 2 次，HTTP 錯誤沒有重試
-- nexora-core 會在 429 回 `Retry-After`，可以照它等待
+- `src/audio/audio_client.py` 的 `transcribe`／`synthesize`：狀態碼不是 200 就丟 `AudioApiError`，沒有重試；只有整體逾時（600 秒）
+- `src/translation/translator.py`：`_translate_batch` 只在「譯文缺段」時重試 2 次，HTTP 錯誤沒有重試
+- API 服務可能在 429 回 `Retry-After`，有就照它等待
 - 400、401、413 這類請求本身的錯誤不該重試
 
 ### 開發
@@ -63,7 +63,7 @@ ASR、翻譯、TTS 呼叫遇到暫時性錯誤（429、5xx、連線中斷）時�
 
 ### 參考資料
 
-- `src/nexora/audio_client.py`、`src/translation/nexora_translator.py`
+- `src/audio/audio_client.py`、`src/translation/translator.py`
 - tenacity：https://github.com/jd/tenacity
 
 ---
@@ -94,4 +94,4 @@ TTS 合成的語音比原字幕時段長時，後面每一段都被往後推，�
 ### 參考資料
 
 - `src/pipeline.py` `place_on_timeline`、`_synthesize_dub`
-- `src/nexora/audio_client.py` `synthesize`
+- `src/audio/audio_client.py` `synthesize`

@@ -2,7 +2,9 @@
 
 影片配音上架自動化：把外語影片轉成帶雙語字幕、中文配音的版本，並上傳 YouTube／Bilibili。
 
-ASR、翻譯、TTS 全部呼叫 [nexora-core](https://github.com/nexora-teddy/nexora-core)（OpenAI 相容 API），本機不跑模型、不用 GPU、不用 Docker。
+ASR、翻譯、TTS 全部呼叫 OpenAI 相容 API（`/v1/audio/transcriptions`、`/v1/chat/completions`、`/v1/audio/speech`），
+本機不跑模型、不用 GPU、不用 Docker。任何提供上述端點的服務（OpenAI 或其他相容供應商、自架閘道）都可以，
+在 `config/.env` 設定 base URL、model 與 api key 即可。
 
 ## 流程
 
@@ -10,27 +12,27 @@ ASR、翻譯、TTS 全部呼叫 [nexora-core](https://github.com/nexora-teddy/ne
 videos/input/*.mp4
   │ ffmpeg 抽音訊（16kHz 單聲道 mp3）
   ▼
-nexora-core /v1/audio/transcriptions   ── 逐段時間軸
+POST {API_BASE_URL}/v1/audio/transcriptions   ── 逐段時間軸
   ▼
-nexora-core /v1/chat/completions       ── 套用 config/glossary.yaml 術語表，依編號對回片段
+POST {API_BASE_URL}/v1/chat/completions       ── 套用 config/glossary.yaml 術語表，依編號對回片段
   ▼
 雙語字幕 .srt／.ass
   ▼
-nexora-core /v1/audio/speech           ── 逐段合成，依字幕起始時間排到時間軸
+POST {API_BASE_URL}/v1/audio/speech           ── 逐段合成，依字幕起始時間排到時間軸
   ▼
 ffmpeg 合成（軟字幕或燒錄硬字幕）→ videos/output/
   ▼
 YouTube（OAuth）／Bilibili（Cookie＋CSRF）── 成功紀錄存 SQLite，同影片同語言不重複上傳
 ```
 
-> 語音轉文字走 nexora-core 的 `asr` 別名（Groq Whisper）。文字轉語音的 `tts` 別名在 nexora-core 沒有預設路由（沒有免費又支援中文的供應商），
-> 要先在 nexora-core 管理後台加 SPEECH 路由，並把 `NEXORA_TTS_VOICE` 設成該供應商的音色；沒設時 TTS 步驟回 503 讓任務失敗。
+> 供應商需同時支援 chat、transcriptions 與 speech 三種端點，且 TTS 音色要支援目標語言；
+> 某個端點沒開通或模型不存在時，該步驟會直接失敗。模型名稱依供應商而定，改 `config/.env` 對應變數即可。
 
 ## 需求
 
 - Python 3.14
 - ffmpeg（在 PATH；預設 `libx264` 編碼，有 NVIDIA 顯卡可設 `FFMPEG_VIDEO_CODEC=h264_nvenc` 加速）
-- nexora-core 運行中（預設 `http://127.0.0.1:32080`）與一把 API key
+- 一個 OpenAI 相容 API 端點與一把 API key
 
 ## 安裝
 
@@ -43,9 +45,10 @@ start.bat        # Windows
 
 | 變數 | 說明 |
 |------|------|
-| `NEXORA_API_KEY` | nexora-core 管理後台 `/admin/` 建立的 key |
-| `NEXORA_MODEL` | 翻譯用模型，預設 `smart` |
-| `NEXORA_ASR_MODEL`、`NEXORA_TTS_MODEL`、`NEXORA_TTS_VOICE` | 語音模型（預設 nexora-core 的 `asr`、`tts` 別名）與音色 |
+| `API_BASE_URL` | OpenAI 相容 API 的根位址（不含 `/v1`），預設 `https://api.openai.com` |
+| `API_KEY` | 該服務的 API key |
+| `CHAT_MODEL` | 翻譯用模型，預設 `gpt-4o-mini` |
+| `ASR_MODEL`、`TTS_MODEL`、`TTS_VOICE` | 語音轉文字／文字轉語音模型與音色，預設 `whisper-1`、`tts-1`、`alloy` |
 | `YOUTUBE_*` | 見 [docs/YOUTUBE_API_SETUP.md](docs/YOUTUBE_API_SETUP.md) |
 | `BILIBILI_COOKIE`、`BILIBILI_CSRF` | 見 [docs/BILIBILI_API_SETUP.md](docs/BILIBILI_API_SETUP.md) |
 
@@ -59,9 +62,9 @@ start.bat        # Windows
 .venv/Scripts/python scripts/watch_folder.py --upload youtube,bilibili
 
 # 單步測試
-.venv/Scripts/python -m src.translation.nexora_translator "Hello world"
-.venv/Scripts/python -m src.nexora.audio_client asr sample.mp3
-.venv/Scripts/python -m src.nexora.audio_client tts "測試語音合成" --out test.wav
+.venv/Scripts/python -m src.translation.translator "Hello world"
+.venv/Scripts/python -m src.audio.audio_client asr sample.mp3
+.venv/Scripts/python -m src.audio.audio_client tts "測試語音合成" --out test.wav
 ```
 
 輸出在 `videos/output/`：`<名稱>.zh-TW.mp4`、`.srt`、`.ass`、`<名稱>.dub.wav`。任務進度與上傳紀錄在 `data/video_dub.db`。
@@ -84,14 +87,22 @@ start.bat        # Windows
 config/            .env.example、glossary.yaml
 prompts/           translation.txt（翻譯提示詞）
 src/pipeline.py    主管線
-src/nexora/        nexora-core 語音客戶端（ASR、TTS）
-src/translation/   nexora-core 翻譯
+src/audio/         語音客戶端（ASR、TTS）
+src/translation/   翻譯客戶端
 src/video/         ffmpeg 抽音訊、合成
 src/upload/        YouTube、Bilibili 上傳
 src/db/            SQLite：任務、上傳紀錄
 scripts/watch_folder.py 目錄監控
-tests/             單元測試（假 HTTP 伺服器，不需要 nexora-core）
+tests/             單元測試（假 HTTP 伺服器，不需要真的 API 服務）
 ```
+
+## 注意事項
+
+- **Bilibili 上傳**：Bilibili 沒有對個人開發者公開的上傳 API，本專案以使用者自備的網頁端 Cookie 呼叫網頁端介面。
+  這可能違反 Bilibili 服務條款，帳號可能被限制或封禁；是否使用、以及一切後果，由使用者自行評估與承擔，
+  本專案不鼓勵任何違反平台條款的行為。詳見 [docs/BILIBILI_API_SETUP.md](docs/BILIBILI_API_SETUP.md)。
+- **版權**：請只處理與上傳你有權使用的影片內容；翻譯、配音與上傳他人作品前，請先確認授權。
+- **憑證**：API key、OAuth token 與 Cookie 只放在 `config/.env` 與 `tokens/`（皆已 gitignore），不要提交進版本控制。
 
 ## 測試
 
@@ -101,4 +112,4 @@ tests/             單元測試（假 HTTP 伺服器，不需要 nexora-core）
 
 ## 授權
 
-MIT License
+MIT License，見 [LICENSE](LICENSE)。

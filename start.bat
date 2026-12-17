@@ -21,7 +21,7 @@ if not exist .venv (
 
 if not exist config\.env (
     copy config\.env.example config\.env >nul
-    echo 已建立 config\.env，請填入 NEXORA_API_KEY 與上傳憑證
+    echo 已建立 config\.env，請填入 API_KEY 與上傳憑證
 )
 
 if not exist videos\input mkdir videos\input
@@ -30,6 +30,6 @@ if not exist logs mkdir logs
 if not exist tokens mkdir tokens
 
 echo.
-echo 完成。需要 nexora-core 在 http://127.0.0.1:32080 運行。
+echo 完成。請在 config\.env 填入 API_BASE_URL / API_KEY（OpenAI 相容 API）與上傳憑證。
 echo   單次處理: .venv\Scripts\python -m src.pipeline --input videos\input --upload youtube,bilibili
 echo   目錄監控: .venv\Scripts\python scripts\watch_folder.py --upload youtube,bilibili
