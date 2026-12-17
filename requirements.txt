@@ -1,6 +1,6 @@
-# Video Dub Pipeline - 依賴套件（Python 3.14；ASR、翻譯、TTS 都呼叫 nexora-core，不在本機跑模型）
+# Video Dub Pipeline - 依賴套件（Python 3.14；ASR、翻譯、TTS 都呼叫 OpenAI 相容 API，不在本機跑模型）
 
-# HTTP（nexora-core、Bilibili）
+# HTTP（OpenAI 相容 API、Bilibili）
 aiohttp>=3.13
 aiofiles>=24.1
 

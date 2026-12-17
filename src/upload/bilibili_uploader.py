@@ -2,7 +2,8 @@
 """
 Bilibili Uploader - B站上傳模組
 支援 Cookie 認證、分片上傳、封面上傳
-注意：需自行獲取 SESSDATA、bili_jct、DedeUserID
+注意：需使用者自備 SESSDATA、bili_jct、DedeUserID。Bilibili 未對個人開發者公開上傳 API，
+以 Cookie 呼叫網頁端介面可能違反其服務條款，帳號可能被限制或封禁；使用與否及後果由使用者自行承擔。
 """
 
 import os

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Video Dub Pipeline - 單元測試（不需要 nexora-core 在跑；HTTP 用假伺服器）
+Video Dub Pipeline - 單元測試（不需要真的 API 服務在跑；HTTP 用假伺服器）
 """
 
 import io
@@ -22,12 +22,12 @@ from src.db.models import (  # noqa: E402
     TaskStatus, add_upload_record, create_task, find_successful_upload, get_session,
     has_completed_task, init_db, update_task_status,
 )
-from src.nexora.audio_client import NexoraAudioClient, NexoraError  # noqa: E402
+from src.audio.audio_client import AudioClient, AudioApiError  # noqa: E402
 from src.pipeline import (  # noqa: E402
     format_ass_time, format_srt_time, place_on_timeline, resample, write_ass, write_srt,
 )
-from src.translation.nexora_translator import (  # noqa: E402
-    NexoraTranslator, TranslationError, load_glossary, parse_translation,
+from src.translation.translator import (  # noqa: E402
+    Translator, TranslationError, load_glossary, parse_translation,
 )
 from src.video.ffmpeg_muxer import FFmpegMuxer  # noqa: E402
 
@@ -101,7 +101,7 @@ async def _fake_server(aiohttp_server, routes):
     return await aiohttp_server(app)
 
 
-class TestNexoraTranslator:
+class TestTranslator:
     async def test_sends_auth_and_parses(self, aiohttp_server, tmp_path):
         seen = {}
 
@@ -111,14 +111,14 @@ class TestNexoraTranslator:
             return web.json_response({"choices": [{"message": {"content": "[0] Hi|||嗨"}}]})
 
         server = await _fake_server(aiohttp_server, [("POST", "/v1/chat/completions", chat)])
-        t = NexoraTranslator(str(server.make_url("")), "smart", "k-123", tmp_path / "none.yaml")
+        t = Translator(str(server.make_url("")), "test-model", "k-123", tmp_path / "none.yaml")
         try:
             out = await t.translate_segments([{"start": 0, "end": 1, "text": "Hi"}])
         finally:
             await t.close()
         assert out[0]["target_text"] == "嗨"
         assert seen["auth"] == "Bearer k-123"
-        assert seen["body"]["model"] == "smart"
+        assert seen["body"]["model"] == "test-model"
         assert "[0] Hi" in seen["body"]["messages"][1]["content"]
 
     async def test_batches_and_retries_missing(self, aiohttp_server, tmp_path):
@@ -135,7 +135,7 @@ class TestNexoraTranslator:
                 f"{l}|||譯{l.split('] ', 1)[1]}" for l in lines)}}]})
 
         server = await _fake_server(aiohttp_server, [("POST", "/v1/chat/completions", chat)])
-        t = NexoraTranslator(str(server.make_url("")), "smart", None, tmp_path / "none.yaml",
+        t = Translator(str(server.make_url("")), "test-model", None, tmp_path / "none.yaml",
                              prompt_path=tmp_path / "none.txt")
         segs = [{"start": i, "end": i + 1, "text": f"s{i}"} for i in range(5)]
         try:
@@ -151,7 +151,7 @@ class TestNexoraTranslator:
             return web.json_response({"choices": [{"message": {"content": "[0] a|||甲"}}]})
 
         server = await _fake_server(aiohttp_server, [("POST", "/v1/chat/completions", chat)])
-        t = NexoraTranslator(str(server.make_url("")), "smart", None, tmp_path / "none.yaml")
+        t = Translator(str(server.make_url("")), "test-model", None, tmp_path / "none.yaml")
         try:
             with pytest.raises(TranslationError, match="仍缺 1 段"):
                 await t.translate_segments([{"start": 0, "end": 1, "text": "a"},
@@ -164,7 +164,7 @@ class TestNexoraTranslator:
             return web.Response(status=502, text="upstream down")
 
         server = await _fake_server(aiohttp_server, [("POST", "/v1/chat/completions", chat)])
-        t = NexoraTranslator(str(server.make_url("")), "smart", None, tmp_path / "none.yaml")
+        t = Translator(str(server.make_url("")), "test-model", None, tmp_path / "none.yaml")
         try:
             with pytest.raises(TranslationError, match="502"):
                 await t.translate("[0] Hi")
@@ -173,10 +173,10 @@ class TestNexoraTranslator:
 
 
 # ===========================
-# nexora-core 語音
+# 語音客戶端
 # ===========================
 
-class TestNexoraAudioClient:
+class TestAudioClient:
     async def test_transcribe_verbose_json(self, aiohttp_server, tmp_path):
         seen = {}
 
@@ -193,7 +193,7 @@ class TestNexoraAudioClient:
         server = await _fake_server(aiohttp_server, [("POST", "/v1/audio/transcriptions", transcribe)])
         audio = tmp_path / "a.mp3"
         audio.write_bytes(b"fake")
-        c = NexoraAudioClient(str(server.make_url("")), asr_model="whisper-large-v3")
+        c = AudioClient(str(server.make_url("")), asr_model="whisper-large-v3")
         try:
             result = await c.transcribe(audio)
         finally:
@@ -209,7 +209,7 @@ class TestNexoraAudioClient:
         server = await _fake_server(aiohttp_server, [("POST", "/v1/audio/transcriptions", transcribe)])
         audio = tmp_path / "a.mp3"
         audio.write_bytes(b"fake")
-        c = NexoraAudioClient(str(server.make_url("")))
+        c = AudioClient(str(server.make_url("")))
         try:
             result = await c.transcribe(audio)
         finally:
@@ -225,10 +225,10 @@ class TestNexoraAudioClient:
             return web.Response(body=b"RIFFdata")
 
         server = await _fake_server(aiohttp_server, [("POST", "/v1/audio/speech", speech)])
-        c = NexoraAudioClient(str(server.make_url("")), tts_voice="v1")
+        c = AudioClient(str(server.make_url("")), tts_voice="v1")
         try:
             assert await c.synthesize("嗨") == b"RIFFdata"
-            with pytest.raises(NexoraError, match="404"):
+            with pytest.raises(AudioApiError, match="404"):
                 await c.synthesize("bad")
         finally:
             await c.close()

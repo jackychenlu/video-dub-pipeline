@@ -21,13 +21,13 @@ class Settings(BaseSettings):
         populate_by_name=True,
     )
 
-    # nexora-core：翻譯、ASR、TTS 都走這裡（OpenAI 相容 API）
-    nexora_base_url: str = Field(default="http://127.0.0.1:32080", alias="NEXORA_BASE_URL")
-    nexora_api_key: Optional[str] = Field(default=None, alias="NEXORA_API_KEY")
-    nexora_model: str = Field(default="smart", alias="NEXORA_MODEL")
-    nexora_asr_model: str = Field(default="asr", alias="NEXORA_ASR_MODEL")
-    nexora_tts_model: str = Field(default="tts", alias="NEXORA_TTS_MODEL")
-    nexora_tts_voice: str = Field(default="default", alias="NEXORA_TTS_VOICE")
+    # OpenAI 相容 API：翻譯、ASR、TTS 都走同一個端點
+    api_base_url: str = Field(default="https://api.openai.com", alias="API_BASE_URL")
+    api_key: Optional[str] = Field(default=None, alias="API_KEY")
+    chat_model: str = Field(default="gpt-4o-mini", alias="CHAT_MODEL")
+    asr_model: str = Field(default="whisper-1", alias="ASR_MODEL")
+    tts_model: str = Field(default="tts-1", alias="TTS_MODEL")
+    tts_voice: str = Field(default="alloy", alias="TTS_VOICE")
 
     # 本機狀態（任務進度、上傳紀錄）
     database_url: str = Field(default="sqlite:///data/video_dub.db", alias="DATABASE_URL")

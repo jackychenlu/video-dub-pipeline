@@ -2,12 +2,23 @@
 
 # 環境變數與密鑰
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 config/.env
+!config/.env.example
 *.pem
 *.key
 *.crt
+
+# Cookie 與 OAuth 憑證檔
+*.cookie
+cookies.txt
+*cookies*.txt
+client_secret*.json
+credentials*.json
+
+# 個人工具設定
+.claude/
 
 # Token 快取
 tokens/
