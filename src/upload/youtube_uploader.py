@@ -8,10 +8,10 @@ import asyncio
 import os
 import json
 import logging
-import pickle
 from pathlib import Path
 from typing import Optional, Dict, Any
 from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
@@ -47,8 +47,12 @@ class YouTubeUploader:
 
         # 讀取現有 token
         if self.token_path.exists():
-            with open(self.token_path, "rb") as f:
-                creds = pickle.load(f)
+            try:
+                with open(self.token_path, encoding="utf-8") as f:
+                    creds = Credentials.from_authorized_user_info(json.load(f), SCOPES)
+            except (ValueError, KeyError):
+                logger.warning("token 檔格式不符（舊版 pickle？），將重新授權")
+                creds = None
 
         # 憑證無效或過期 → 重新授權
         if not creds or not creds.valid:
@@ -75,8 +79,12 @@ class YouTubeUploader:
                 creds = flow.run_local_server(port=8080, open_browser=True)
 
             # 儲存 token
-            with open(self.token_path, "wb") as f:
-                pickle.dump(creds, f)
+            with open(self.token_path, "w", encoding="utf-8") as f:
+                f.write(creds.to_json())
+            try:
+                os.chmod(self.token_path, 0o600)
+            except OSError:
+                pass
 
         return creds
 

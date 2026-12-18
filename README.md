@@ -113,3 +113,11 @@ tests/             單元測試（假 HTTP 伺服器，不需要真的 API 服�
 ## 授權
 
 MIT License，見 [LICENSE](LICENSE)。
+
+## English summary
+
+video-dub-pipeline turns foreign-language videos into versions with bilingual
+subtitles and Chinese voice-over, then uploads to YouTube/Bilibili. ASR,
+translation and TTS all call an OpenAI-compatible API (configured via
+`API_BASE_URL`/`API_KEY` in `config/.env`); no local models or GPU needed.
+ffmpeg muxes the result and SQLite prevents duplicate uploads. MIT licensed.
