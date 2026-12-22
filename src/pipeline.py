@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import io
 import logging
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -30,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".flv", ".m4v"}
 DUB_SAMPLE_RATE = 24000
+DRIFT_WARNING_SECONDS = 1.0  # 配音比字幕慢超過這個秒數就記警告
+MAX_INEFFECTIVE_SPEEDUPS = 3  # 連續幾次加速後語音沒有變短，就當作 TTS 不支援 speed
 
 
 def setup_logging(log_file: str = "logs/pipeline.log"):
@@ -195,7 +198,8 @@ class VideoDubPipeline:
             update_task_status(task_id, TaskStatus.PROCESSING, "TTS 配音中")
             logger.info("步驟 4/5: 語音合成中...")
             dub_audio_path = output_dir / f"{video_name}.dub.wav"
-            await self._synthesize_dub(bilingual, dub_audio_path)
+            dub_sync = await self._synthesize_dub(
+                bilingual, dub_audio_path, self.muxer.get_duration(input_path))
 
             update_task_status(task_id, TaskStatus.PROCESSING, "影片合成中")
             logger.info("步驟 5/5: 影片合成中...")
@@ -211,7 +215,8 @@ class VideoDubPipeline:
 
             result = {
                 "output_video": str(final_video), "subtitle_srt": str(srt_path),
-                "subtitle_ass": str(ass_path), "dub_audio": str(dub_audio_path), "uploads": uploads,
+                "subtitle_ass": str(ass_path), "dub_audio": str(dub_audio_path),
+                "dub_sync": dub_sync, "uploads": uploads,
             }
             update_task_status(task_id, TaskStatus.COMPLETED, "完成", result)
             return {"success": True, **result}
@@ -222,16 +227,71 @@ class VideoDubPipeline:
             update_task_status(task_id, TaskStatus.FAILED, error)
             return {"success": False, "error": error}
 
-    async def _synthesize_dub(self, segments: List[dict], output_path: Path):
-        """逐段合成，依字幕起始時間排到時間軸上"""
+    async def _synthesize(self, text: str, speed: float = 1.0) -> np.ndarray:
+        data, sr = sf.read(io.BytesIO(await self.audio.synthesize(text, speed=speed)))
+        return resample(to_mono_float(data), sr, DUB_SAMPLE_RATE)
+
+    async def _synthesize_dub(self, segments: List[dict], output_path: Path,
+                              video_duration: Optional[float] = None) -> dict:
+        """
+        逐段合成，依字幕起始時間排到時間軸上。
+
+        語音放不進「實際開始時間到下一段開始」時，以較快語速重新合成，不讓延遲一路累積。
+        回傳 {"resynthesized": 重新合成段數, "max_drift": 最大延遲秒數, "final_drift": 最後一段延遲秒數}
+        """
+        spoken = [(seg, text) for seg in segments if (text := (seg.get("target_text") or "").strip())]
         clips = []
-        for seg in segments:
-            text = (seg.get("target_text") or "").strip()
-            if not text:
-                continue
-            data, sr = sf.read(io.BytesIO(await self.audio.synthesize(text)))
-            clips.append((seg["start"], resample(to_mono_float(data), sr, DUB_SAMPLE_RATE)))
+        cursor = 0.0  # 前一段語音實際結束的時間
+        drift = max_drift = 0.0
+        resynthesized = 0
+        ineffective = 0
+
+        for i, (seg, text) in enumerate(spoken):
+            actual_start = max(seg["start"], cursor)
+            # 最後一段可以講到影片結束；不知道片長就用字幕結束時間
+            deadline = spoken[i + 1][0]["start"] if i + 1 < len(spoken) else max(seg["end"], video_duration or 0.0)
+            available = deadline - actual_start
+
+            audio = await self._synthesize(text)
+            length = len(audio) / DUB_SAMPLE_RATE
+            speed = self._catch_up_speed(length, available)
+            if speed > 1.0 and ineffective < MAX_INEFFECTIVE_SPEEDUPS:
+                faster = await self._synthesize(text, speed)
+                resynthesized += 1
+                if len(faster) < len(audio):
+                    audio = faster
+                    length = len(audio) / DUB_SAMPLE_RATE
+                    ineffective = 0
+                else:
+                    # 有些 TTS 模型會忽略 speed，別再每段多花一次額度；
+                    # 同一句每次合成的長度也會略有不同，所以連續幾次才算
+                    ineffective += 1
+                    if ineffective == MAX_INEFFECTIVE_SPEEDUPS:
+                        logger.warning("  TTS 沒有依 speed 加快語速，後面的段落不再重新合成")
+
+            drift = actual_start - seg["start"]
+            max_drift = max(max_drift, drift)
+            cursor = actual_start + length
+            clips.append((seg["start"], audio))
+
         sf.write(str(output_path), place_on_timeline(clips, DUB_SAMPLE_RATE), DUB_SAMPLE_RATE)
+
+        stats = {"resynthesized": resynthesized, "max_drift": round(max_drift, 3), "final_drift": round(drift, 3)}
+        logger.info(f"  配音 {len(spoken)} 段，加速重新合成 {resynthesized} 段，"
+                    f"最大延遲 {max_drift:.2f} 秒，最後一段延遲 {drift:.2f} 秒")
+        if max_drift > DRIFT_WARNING_SECONDS:
+            logger.warning(f"  配音最多比字幕慢 {max_drift:.2f} 秒；可調高 TTS_MAX_SPEED，或確認 TTS 模型支援 speed")
+        return stats
+
+    @staticmethod
+    def _catch_up_speed(length: float, available: float) -> float:
+        """語音長度超過可用時間的門檻時，回傳要改用的語速；不必加快就回傳 1.0"""
+        if length <= available * settings.tts_fit_threshold:
+            return 1.0
+        if available <= 0:
+            return settings.tts_max_speed
+        # 無條件進位到小數第二位，避免四捨五入後又差一點放不進去
+        return min(settings.tts_max_speed, math.ceil(length / available * 100) / 100)
 
     async def _upload(self, task_id: int, input_key: str, video_name: str, final_video: Path) -> dict:
         results = {}

@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     ffmpeg_hard_subtitles: bool = Field(default=False, alias="FFMPEG_HARD_SUBTITLES")
     ffmpeg_video_codec: str = Field(default="libx264", alias="FFMPEG_VIDEO_CODEC")
     translate_batch_size: int = Field(default=60, alias="TRANSLATE_BATCH_SIZE")
+    tts_fit_threshold: float = Field(default=1.1, ge=1.0, alias="TTS_FIT_THRESHOLD")
+    tts_max_speed: float = Field(default=1.5, ge=1.0, le=4.0, alias="TTS_MAX_SPEED")
 
     # 目錄
     input_dir: str = Field(default="./videos/input", alias="INPUT_DIR")

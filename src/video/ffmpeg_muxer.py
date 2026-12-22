@@ -228,6 +228,13 @@ class FFmpegMuxer:
             logger.error(f"取得影片資訊失敗: {e}")
             return {}
 
+    def get_duration(self, video_path: Path) -> Optional[float]:
+        """影片長度（秒）；讀不到回傳 None"""
+        try:
+            return float(self.get_video_info(video_path)["format"]["duration"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
 
 # 便利函數
 def mux_video(

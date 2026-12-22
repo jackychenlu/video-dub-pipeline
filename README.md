@@ -72,6 +72,13 @@ start.bat        # Windows
 
 輸出在 `videos/output/`：`<名稱>.zh-TW.mp4`、`.srt`、`.ass`、`<名稱>.dub.wav`。任務進度與上傳紀錄在 `data/video_dub.db`。
 
+## 配音與畫面對齊
+
+譯文念起來常比原文長。某段配音超過可用時間（到下一段開始為止）的 `TTS_FIT_THRESHOLD` 倍（預設 1.1）時，
+會以較快語速重新合成，上限為 `TTS_MAX_SPEED`（預設 1.5，設 1.0 可關閉），每個加速的段落會多一次 TTS 呼叫。
+到上限仍放不下時不會截斷語音，延遲由後面的空檔吸收；處理完會在 log 記錄加速段數與延遲秒數。
+TTS 模型需支援 `speed` 參數，不支援時會記警告並照原語速輸出。
+
 ## 術語表
 
 編輯 `config/glossary.yaml`，`priority` 越大越優先，提示詞取前 100 筆；`enabled: false` 暫停套用。
