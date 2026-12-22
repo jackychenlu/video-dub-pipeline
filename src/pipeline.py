@@ -129,7 +129,8 @@ class VideoDubPipeline:
     """端到端影片配音管線"""
 
     def __init__(self, target_lang: str = "zh-TW", hard_subtitles: bool = False,
-                 upload_platforms: Optional[List[str]] = None, model: Optional[str] = None):
+                 upload_platforms: Optional[List[str]] = None, model: Optional[str] = None,
+                 bilibili_copyright: Optional[str] = None, bilibili_source: Optional[str] = None):
         self.target_lang = target_lang
         self.hard_subtitles = hard_subtitles
         self.upload_platforms = upload_platforms or []
@@ -150,7 +151,13 @@ class VideoDubPipeline:
             from src.upload.youtube_uploader import YouTubeUploader
             self.uploaders["youtube"] = YouTubeUploader()
         if "bilibili" in self.upload_platforms:
-            from src.upload.bilibili_uploader import BilibiliUploader
+            from src.upload.bilibili_uploader import COPYRIGHT_TYPES, BilibiliUploader, check_copyright
+            source = settings.bilibili_source if bilibili_source is None else bilibili_source
+            self.bilibili_rights = {
+                "copyright": COPYRIGHT_TYPES[bilibili_copyright or settings.bilibili_copyright],
+                "source": source.strip(),
+            }
+            check_copyright(**self.bilibili_rights)  # 開始處理前就擋下，不要等到上傳
             self.uploaders["bilibili"] = BilibiliUploader()
 
     async def close(self):
@@ -341,6 +348,8 @@ class VideoDubPipeline:
             extra = {}
             if platform == "youtube":
                 extra = {"language": self.target_lang, "default_audio_language": self.target_lang}
+            elif platform == "bilibili":
+                extra = self.bilibili_rights
             try:
                 result = await uploader.upload(
                     final_video, title=title,
@@ -378,6 +387,10 @@ async def main():
     parser.add_argument("--hard-subs", action="store_true", default=settings.ffmpeg_hard_subtitles,
                         help="燒錄硬字幕")
     parser.add_argument("--model", default=None, help="翻譯模型（預設 CHAT_MODEL）")
+    parser.add_argument("--bilibili-copyright", choices=["original", "repost"], default=None,
+                        help="Bilibili 版權類型：original=自製，repost=轉載（預設 BILIBILI_COPYRIGHT）")
+    parser.add_argument("--bilibili-source", default=None,
+                        help="Bilibili 轉載來源，例如原影片網址（預設 BILIBILI_SOURCE）")
     args = parser.parse_args()
 
     setup_logging()
@@ -389,6 +402,7 @@ async def main():
     pipeline = VideoDubPipeline(
         target_lang=args.lang, hard_subtitles=args.hard_subs,
         upload_platforms=[p.strip() for p in args.upload.split(",") if p.strip()], model=args.model,
+        bilibili_copyright=args.bilibili_copyright, bilibili_source=args.bilibili_source,
     )
     try:
         for video in collect_videos(Path(args.input)):

@@ -4,7 +4,7 @@ Configuration - 統一設定載入（config/.env 與環境變數）
 """
 
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     # Bilibili
     bilibili_cookie: Optional[str] = Field(default=None, alias="BILIBILI_COOKIE")
     bilibili_csrf: Optional[str] = Field(default=None, alias="BILIBILI_CSRF")
+    bilibili_copyright: Literal["original", "repost"] = Field(default="original", alias="BILIBILI_COPYRIGHT")
+    bilibili_source: str = Field(default="", alias="BILIBILI_SOURCE")
 
     # 處理參數
     default_target_lang: str = Field(default="zh-TW", alias="DEFAULT_TARGET_LANG")
