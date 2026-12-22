@@ -5,37 +5,6 @@
 
 ---
 
-## 處理前先檢查輸入檔
-
-### 目的
-
-壞檔或純音訊檔要等到抽音訊、甚至 ASR 和翻譯都跑完才失敗，浪費 API 額度與時間。要在處理一開始就擋下，並給出看得懂的錯誤訊息。
-
-### 分析
-
-- `logs/pipeline.log` 有多筆 `moov atom not found`（mp4 容器不完整，常見於沒下載完的檔）
-- 純音訊輸入（例如 `.wav`）在最後一步 `FFmpegMuxer.mux` 才因為沒有影像串流而失敗，前面的 ASR、翻譯、TTS 都白做
-- `src/video/ffmpeg_muxer.py` 已有 `get_video_info`（ffprobe JSON），但 `Pipeline.process_video` 沒呼叫
-- 純音訊的處理方式（直接擋，或改輸出配音音訊與字幕、不做合成）需要使用者決定
-
-### 開發
-
-- [ ] `process_video` 開頭呼叫 `get_video_info`：ffprobe 失敗或回空 → 任務標 FAILED，訊息寫「輸入檔損壞或不完整」
-- [ ] 沒有影像串流時，依使用者決定擋下或改走純音訊流程
-- [ ] 沒有音訊串流時直接擋下
-
-### 測試
-
-- [ ] 單元測試：mock ffprobe 回傳 損壞／純音訊／無音訊／正常 四種情況，確認分支與任務狀態
-- [ ] 手動：用一支截斷的 mp4 跑一次，確認 ASR 沒有被呼叫、log 訊息正確
-
-### 參考資料
-
-- `src/pipeline.py` `process_video`、`src/video/ffmpeg_muxer.py` `get_video_info`
-- `logs/pipeline.log` 中的 `moov atom not found` 紀錄
-
----
-
 ## API 呼叫加上重試與退避
 
 ### 目的

@@ -67,6 +67,8 @@ start.bat        # Windows
 .venv/Scripts/python -m src.audio.audio_client tts "測試語音合成" --out test.wav
 ```
 
+開始前會先用 ffprobe 檢查輸入檔：損壞、純音訊（沒有影像）或沒有聲音的檔案會直接標為失敗，不會呼叫 API。
+
 輸出在 `videos/output/`：`<名稱>.zh-TW.mp4`、`.srt`、`.ass`、`<名稱>.dub.wav`。任務進度與上傳紀錄在 `data/video_dub.db`。
 
 ## 術語表
