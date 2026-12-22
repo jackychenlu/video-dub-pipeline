@@ -162,6 +162,9 @@ class VideoDubPipeline:
         logger.info(f"開始處理: {video_name} (Task #{task_id})")
 
         try:
+            # 先擋下不能處理的檔案，避免白白呼叫 ASR、翻譯與 TTS
+            self.muxer.check_input(input_path)
+
             update_task_status(task_id, TaskStatus.PROCESSING, "ASR 進行中")
             logger.info("步驟 1/5: ASR 轉錄中...")
             with tempfile.TemporaryDirectory() as tmp:

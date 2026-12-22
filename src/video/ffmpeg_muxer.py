@@ -5,11 +5,16 @@ FFmpeg Muxer - 影片合成：原影片 + 配音音軌 + 字幕
 """
 
 import logging
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+
+class InputFileError(RuntimeError):
+    """輸入檔無法處理（損壞、沒有影像或沒有聲音）"""
 
 
 class FFmpegMuxer:
@@ -183,6 +188,29 @@ class FFmpegMuxer:
         except subprocess.CalledProcessError as e:
             logger.error(f"提取音訊失敗: {e.stderr.decode()}")
             return False
+
+    def check_input(self, video_path: Path) -> dict:
+        """處理前檢查輸入檔，不能處理就丟 InputFileError；可以處理則回傳 ffprobe 資訊"""
+        if not video_path.is_file():
+            raise InputFileError(f"找不到輸入檔: {video_path}")
+        if shutil.which("ffprobe") is None:
+            raise RuntimeError("找不到 ffprobe，請確認 ffmpeg 已安裝並在 PATH")
+
+        info = self.get_video_info(video_path)
+        streams = info.get("streams") or []
+        if not streams:
+            raise InputFileError("輸入檔損壞或不完整，無法讀取")
+
+        # 音樂檔的內嵌封面也會列成影像串流，不算影片
+        has_video = any(
+            s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")
+            for s in streams
+        )
+        if not has_video:
+            raise InputFileError("輸入檔沒有影像（純音訊檔），無法合成影片")
+        if not any(s.get("codec_type") == "audio" for s in streams):
+            raise InputFileError("輸入檔沒有聲音，無法辨識語音")
+        return info
 
     def get_video_info(self, video_path: Path) -> dict:
         """取得影片資訊（時長、解析度、編碼等）"""
