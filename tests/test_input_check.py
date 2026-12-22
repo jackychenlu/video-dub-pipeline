@@ -135,6 +135,18 @@ async def test_whole_file_is_not_mistaken_for_truncated(tmp_path):
 
 
 @needs_ffmpeg
+def test_audio_tracks_of_different_length_are_not_mistaken_for_truncated(tmp_path):
+    """第一軌 6 秒單聲道、第二軌 3 秒立體聲；ffmpeg 會自動選聲道多的第二軌"""
+    path, audio = tmp_path / "two.mp4", tmp_path / "two.mp3"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=6",
+                    "-f", "lavfi", "-i", "sine=duration=6", "-f", "lavfi", "-i", "anullsrc=cl=stereo:d=3",
+                    "-map", "0", "-map", "1", "-map", "2", str(path)], check=True)
+    muxer = FFmpegMuxer()
+    assert muxer.extract_audio(path, audio) and muxer.get_duration(audio) < 4
+    muxer.check_extracted_audio(path, audio)
+
+
+@needs_ffmpeg
 async def test_real_files(tmp_path):
     """用 ffmpeg 產生真的檔案，不靠假的 ffprobe 結果"""
     video_src = ["-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=2"]

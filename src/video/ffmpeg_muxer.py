@@ -219,13 +219,14 @@ class FFmpegMuxer:
         moov 在檔頭的 mp4 就算只下載一半，check_input 也讀得到完整的串流資訊，要到這裡才看得出來。
         """
         streams = self.get_video_info(video_path).get("streams") or []
-        expected = next((s.get("duration") for s in streams if s.get("codec_type") == "audio"), None)
+        durations = [float(s["duration"]) for s in streams if s.get("codec_type") == "audio" and s.get("duration")]
         actual = self.get_duration(audio_path)
-        if expected is None or actual is None:
+        if not durations or actual is None:
             return  # 有些容器（例如 mkv）沒有標示各串流的長度，無從比較
-        if actual < float(expected) * 0.9:
+        expected = min(durations)  # 多音軌時由 ffmpeg 選軌，跟最短的比才不會誤擋
+        if actual < expected * 0.9:
             raise InputFileError(
-                f"輸入檔損壞或不完整：聲音應有 {float(expected):.0f} 秒，只讀得到 {actual:.0f} 秒")
+                f"輸入檔損壞或不完整：聲音應有 {expected:.0f} 秒，只讀得到 {actual:.0f} 秒")
 
     def get_video_info(self, video_path: Path) -> dict:
         """取得影片資訊（時長、解析度、編碼等）"""
