@@ -178,6 +178,7 @@ async def test_end_to_end_dub_stays_in_sync(aiohttp_server, tmp_path, monkeypatc
 
     server = await fake_api(aiohttp_server)
     monkeypatch.setattr(settings, "api_base_url", str(server.make_url("")))
+    monkeypatch.setattr(settings, "cache_dir", str(tmp_path / "cache"))
     pipeline = VideoDubPipeline()
     try:
         result = await pipeline.process_video(source, tmp_path)

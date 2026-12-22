@@ -99,6 +99,13 @@ class Translator:
         if self._session and not self._session.closed:
             await self._session.close()
 
+    def fingerprint(self, target_lang: str) -> Dict[str, Any]:
+        """會影響翻譯結果的設定；續跑時用來判斷上次的結果還能不能用"""
+        return {
+            "api": self.base_url, "model": self.model, "target_lang": target_lang,
+            "prompt": self._prompt_template, "glossary": load_glossary(self.glossary_path),
+        }
+
     async def translate(self, text: str, target_lang: str = "zh-TW", use_glossary: bool = True) -> str:
         glossary = load_glossary(self.glossary_path) if use_glossary else "（無術語表）"
         prompt = self._prompt_template.format(
