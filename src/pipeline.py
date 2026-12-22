@@ -22,6 +22,7 @@ from src.db.models import (
     update_task_status,
 )
 from src.audio.audio_client import AudioClient
+from src.retry import RetryPolicy
 from src.translation.translator import Translator
 from src.video.ffmpeg_muxer import FFmpegMuxer
 
@@ -129,12 +130,14 @@ class VideoDubPipeline:
         self.hard_subtitles = hard_subtitles
         self.upload_platforms = upload_platforms or []
 
+        retry = RetryPolicy(settings.api_max_retries, settings.api_retry_max_wait)
         self.audio = AudioClient(
             settings.api_base_url, settings.api_key,
-            settings.asr_model, settings.tts_model, settings.tts_voice,
+            settings.asr_model, settings.tts_model, settings.tts_voice, retry=retry,
         )
         self.translator = Translator(
             settings.api_base_url, model or settings.chat_model, settings.api_key, GLOSSARY_PATH,
+            retry=retry,
         )
         self.muxer = FFmpegMuxer(hard_subtitles=hard_subtitles, video_codec=settings.ffmpeg_video_codec)
 
@@ -215,8 +218,9 @@ class VideoDubPipeline:
 
         except Exception as e:
             logger.exception(f"處理失敗: {video_name}")
-            update_task_status(task_id, TaskStatus.FAILED, str(e))
-            return {"success": False, "error": str(e)}
+            error = str(e) or type(e).__name__  # 逾時錯誤的 str() 是空字串
+            update_task_status(task_id, TaskStatus.FAILED, error)
+            return {"success": False, "error": error}
 
     async def _synthesize_dub(self, segments: List[dict], output_path: Path):
         """逐段合成，依字幕起始時間排到時間軸上"""
