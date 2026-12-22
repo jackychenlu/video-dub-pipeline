@@ -23,6 +23,7 @@ from src.db.models import (
     update_task_status,
 )
 from src.audio.audio_client import AudioClient
+from src.resume import ResumeCache
 from src.retry import RetryPolicy
 from src.translation.translator import Translator
 from src.video.ffmpeg_muxer import FFmpegMuxer
@@ -173,21 +174,12 @@ class VideoDubPipeline:
 
             update_task_status(task_id, TaskStatus.PROCESSING, "ASR 進行中")
             logger.info("步驟 1/5: ASR 轉錄中...")
-            with tempfile.TemporaryDirectory() as tmp:
-                audio_path = Path(tmp) / f"{video_name}.mp3"
-                if not self.muxer.extract_audio(input_path, audio_path):
-                    raise RuntimeError("抽取音訊失敗")
-                asr_result = await self.audio.transcribe(audio_path)
-            segments = asr_result["segments"]
-            logger.info(f"  偵測語言: {asr_result['language']}, 片段數: {len(segments)}")
-            if not segments:
-                raise RuntimeError("ASR 沒有辨識出任何片段")
+            cache = ResumeCache(settings.cache_dir, input_path, self.target_lang)
+            segments = await self._transcribe(input_path, cache)
 
             update_task_status(task_id, TaskStatus.PROCESSING, "翻譯進行中")
             logger.info("步驟 2/5: 翻譯中...")
-            bilingual = await self.translator.translate_segments(
-                segments, self.target_lang, batch_size=settings.translate_batch_size
-            )
+            bilingual = await self._translate(segments, cache)
 
             logger.info("步驟 3/5: 產生字幕檔...")
             srt_path = output_dir / f"{video_name}.{self.target_lang}.srt"
@@ -199,7 +191,7 @@ class VideoDubPipeline:
             logger.info("步驟 4/5: 語音合成中...")
             dub_audio_path = output_dir / f"{video_name}.dub.wav"
             dub_sync = await self._synthesize_dub(
-                bilingual, dub_audio_path, self.muxer.get_duration(input_path))
+                bilingual, dub_audio_path, self.muxer.get_duration(input_path), cache)
 
             update_task_status(task_id, TaskStatus.PROCESSING, "影片合成中")
             logger.info("步驟 5/5: 影片合成中...")
@@ -219,6 +211,9 @@ class VideoDubPipeline:
                 "dub_sync": dub_sync, "uploads": uploads,
             }
             update_task_status(task_id, TaskStatus.COMPLETED, "完成", result)
+            # 有平台上傳失敗時保留暫存，重跑補上傳就不必再呼叫 ASR、翻譯與 TTS
+            if not any(upload.get("error") for upload in uploads.values()):
+                cache.clear()
             return {"success": True, **result}
 
         except Exception as e:
@@ -227,12 +222,51 @@ class VideoDubPipeline:
             update_task_status(task_id, TaskStatus.FAILED, error)
             return {"success": False, "error": error}
 
-    async def _synthesize(self, text: str, speed: float = 1.0) -> np.ndarray:
-        data, sr = sf.read(io.BytesIO(await self.audio.synthesize(text, speed=speed)))
+    async def _transcribe(self, input_path: Path, cache: ResumeCache) -> List[dict]:
+        inputs = {"api": self.audio.base_url, "model": self.audio.asr_model}
+        segments = cache.load_json("asr", inputs)
+        if segments:
+            logger.info(f"  沿用上次的 ASR 結果，片段數: {len(segments)}")
+            return segments
+
+        with tempfile.TemporaryDirectory() as tmp:
+            audio_path = Path(tmp) / f"{input_path.stem}.mp3"
+            if not self.muxer.extract_audio(input_path, audio_path):
+                raise RuntimeError("抽取音訊失敗")
+            asr_result = await self.audio.transcribe(audio_path)
+        segments = asr_result["segments"]
+        logger.info(f"  偵測語言: {asr_result['language']}, 片段數: {len(segments)}")
+        if not segments:
+            raise RuntimeError("ASR 沒有辨識出任何片段")
+        cache.save_json("asr", inputs, segments)
+        return segments
+
+    async def _translate(self, segments: List[dict], cache: ResumeCache) -> List[dict]:
+        inputs = {**self.translator.fingerprint(self.target_lang),
+                  "segments": segments, "batch_size": settings.translate_batch_size}
+        bilingual = cache.load_json("translation", inputs)
+        if bilingual:
+            logger.info("  沿用上次的翻譯結果")
+            return bilingual
+        bilingual = await self.translator.translate_segments(
+            segments, self.target_lang, batch_size=settings.translate_batch_size
+        )
+        cache.save_json("translation", inputs, bilingual)
+        return bilingual
+
+    async def _synthesize(self, text: str, speed: float, cache: Optional[ResumeCache]) -> np.ndarray:
+        inputs = {"api": self.audio.base_url, "model": self.audio.tts_model,
+                  "voice": self.audio.tts_voice, "text": text, "speed": speed}
+        cached = cache.load_bytes("tts", inputs, ".wav") if cache else None
+        wav = cached if cached is not None else await self.audio.synthesize(text, speed=speed)
+        data, sr = sf.read(io.BytesIO(wav))
+        if cache and cached is None:
+            cache.save_bytes("tts", inputs, wav, ".wav")  # 確認讀得出來才保存
         return resample(to_mono_float(data), sr, DUB_SAMPLE_RATE)
 
     async def _synthesize_dub(self, segments: List[dict], output_path: Path,
-                              video_duration: Optional[float] = None) -> dict:
+                              video_duration: Optional[float] = None,
+                              cache: Optional[ResumeCache] = None) -> dict:
         """
         逐段合成，依字幕起始時間排到時間軸上。
 
@@ -252,11 +286,11 @@ class VideoDubPipeline:
             deadline = spoken[i + 1][0]["start"] if i + 1 < len(spoken) else max(seg["end"], video_duration or 0.0)
             available = deadline - actual_start
 
-            audio = await self._synthesize(text)
+            audio = await self._synthesize(text, 1.0, cache)
             length = len(audio) / DUB_SAMPLE_RATE
             speed = self._catch_up_speed(length, available)
             if speed > 1.0 and ineffective < MAX_INEFFECTIVE_SPEEDUPS:
-                faster = await self._synthesize(text, speed)
+                faster = await self._synthesize(text, speed, cache)
                 resynthesized += 1
                 if len(faster) < len(audio):
                     audio = faster
@@ -313,7 +347,7 @@ class VideoDubPipeline:
                     **extra,
                 )
             except Exception as e:
-                result = {"error": str(e)}
+                result = {"error": str(e) or type(e).__name__}  # 空字串會被當成上傳成功
 
             if result.get("error"):
                 logger.error(f"  {platform} 上傳失敗: {result['error']}")

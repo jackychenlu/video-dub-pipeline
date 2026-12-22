@@ -33,6 +33,7 @@ class Settings(BaseSettings):
 
     # 本機狀態（任務進度、上傳紀錄）
     database_url: str = Field(default="sqlite:///data/video_dub.db", alias="DATABASE_URL")
+    cache_dir: str = Field(default="data/cache", alias="CACHE_DIR")
     glossary_path: str = Field(default="config/glossary.yaml", alias="GLOSSARY_PATH")
 
     # YouTube
