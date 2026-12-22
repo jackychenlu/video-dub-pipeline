@@ -52,9 +52,9 @@ def parse_retry_after(value: Optional[str]) -> Optional[float]:
 
 
 def is_retryable(error: Exception) -> bool:
-    """只重試暫時性錯誤：429、5xx、連線錯誤、逾時"""
+    """只重試暫時性錯誤：408、429、5xx、連線錯誤、逾時"""
     if isinstance(error, ApiStatusError):
-        return error.status is not None and (error.status == 429 or error.status >= 500)
+        return error.status is not None and (error.status in (408, 429) or error.status >= 500)
     if isinstance(error, aiohttp.ClientSSLError):
         return False  # 憑證問題重試也不會好
     return isinstance(error, (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, asyncio.TimeoutError))

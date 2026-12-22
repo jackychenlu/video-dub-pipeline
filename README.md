@@ -49,7 +49,7 @@ start.bat        # Windows
 | `API_KEY` | 該服務的 API key |
 | `CHAT_MODEL` | 翻譯用模型，預設 `gpt-4o-mini` |
 | `ASR_MODEL`、`TTS_MODEL`、`TTS_VOICE` | 語音轉文字／文字轉語音模型與音色，預設 `whisper-1`、`tts-1`、`alloy` |
-| `API_MAX_RETRIES`、`API_RETRY_MAX_WAIT` | API 暫時失敗（429、5xx、連線中斷、逾時）時的重試次數與每次最長等待秒數，預設 3 次、60 秒 |
+| `API_MAX_RETRIES`、`API_RETRY_MAX_WAIT` | API 暫時失敗（408、429、5xx、連線中斷、逾時）時的重試次數與每次最長等待秒數，預設 3 次、60 秒 |
 | `YOUTUBE_*` | 見 [docs/YOUTUBE_API_SETUP.md](docs/YOUTUBE_API_SETUP.md) |
 | `BILIBILI_COOKIE`、`BILIBILI_CSRF` | 見 [docs/BILIBILI_API_SETUP.md](docs/BILIBILI_API_SETUP.md) |
 
@@ -68,7 +68,7 @@ start.bat        # Windows
 .venv/Scripts/python -m src.audio.audio_client tts "測試語音合成" --out test.wav
 ```
 
-開始前會先用 ffprobe 檢查輸入檔：損壞、純音訊（沒有影像）或沒有聲音的檔案會直接標為失敗，不會呼叫 API。
+開始前會先檢查輸入檔：損壞或不完整、純音訊（沒有影像）或沒有聲音的檔案會直接標為失敗，不會呼叫 API。
 
 輸出在 `videos/output/`：`<名稱>.zh-TW.mp4`、`.srt`、`.ass`、`<名稱>.dub.wav`。任務進度與上傳紀錄在 `data/video_dub.db`。
 

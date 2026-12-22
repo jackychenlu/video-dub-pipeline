@@ -79,6 +79,7 @@ class Harness:
         p.muxer.mux = mux
         p.muxer.extract_audio = lambda src, dst: True
         p.muxer.check_input = lambda path: {}
+        p.muxer.check_extracted_audio = lambda src, audio: None
         p.muxer.get_duration = lambda path: 3.0
         try:
             result = await p.process_video(self.video, self.out)

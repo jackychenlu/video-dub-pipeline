@@ -76,7 +76,7 @@ async def api(aiohttp_server, tmp_path):
 
 
 @pytest.mark.parametrize("step", STEPS)
-@pytest.mark.parametrize("failure", [429, 500, 503, "drop"])
+@pytest.mark.parametrize("failure", [408, 429, 500, 503, "drop"])
 async def test_transient_errors_recover(api, waits, step, failure):
     api.script[:] = [failure, failure]
     assert await api(step)
