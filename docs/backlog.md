@@ -5,38 +5,6 @@
 
 ---
 
-## API 呼叫加上重試與退避
-
-### 目的
-
-ASR、翻譯、TTS 呼叫遇到暫時性錯誤（429、5xx、連線中斷）時整支影片直接失敗。TTS 是逐段呼叫，一支影片可能打上百次，任何一次失敗就丟掉前面所有 ASR 與翻譯的成果。
-
-### 分析
-
-- `src/audio/audio_client.py` 的 `transcribe`／`synthesize`：狀態碼不是 200 就丟 `AudioApiError`，沒有重試；只有整體逾時（600 秒）
-- `src/translation/translator.py`：`_translate_batch` 只在「譯文缺段」時重試 2 次，HTTP 錯誤沒有重試
-- API 服務可能在 429 回 `Retry-After`，有就照它等待
-- 400、401、413 這類請求本身的錯誤不該重試
-
-### 開發
-
-- [ ] 共用的重試輔助函式（或用 `tenacity`）：只對 429、5xx、連線錯誤、逾時重試，指數退避加抖動，有 `Retry-After` 就照它等
-- [ ] 最大重試次數與最長等待時間放進 `src/config.py`，可由環境變數覆寫
-- [ ] 套用到 ASR、翻譯、TTS 三種呼叫
-- [ ] 每次重試寫一行 log（哪一步、第幾次、狀態碼）
-
-### 測試
-
-- [ ] 單元測試：mock 回應序列 503→503→200 成功；400 不重試；429 帶 `Retry-After` 時等待時間正確；超過次數後丟出原本的錯誤
-- [ ] 既有 `tests/test_pipeline.py` 全綠
-
-### 參考資料
-
-- `src/audio/audio_client.py`、`src/translation/translator.py`
-- tenacity：https://github.com/jd/tenacity
-
----
-
 ## 配音與字幕的時間軸漂移
 
 ### 目的

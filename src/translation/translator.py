@@ -12,6 +12,8 @@ from typing import Any, Dict, List, Optional
 import aiohttp
 import yaml
 
+from src.retry import ApiStatusError, RetryPolicy, call_with_retry, parse_retry_after
+
 logger = logging.getLogger(__name__)
 
 _LINE_RE = re.compile(r"^\s*\[(\d+)\]\s*(.*)$")
@@ -26,7 +28,7 @@ _DEFAULT_PROMPT = """你是專業字幕翻譯專家。請將以下逐句內容�
 {source_text}"""
 
 
-class TranslationError(RuntimeError):
+class TranslationError(ApiStatusError):
     """翻譯 API 呼叫失敗"""
 
 
@@ -76,11 +78,13 @@ class Translator:
         api_key: Optional[str] = None,
         glossary_path: Path = Path("config/glossary.yaml"),
         prompt_path: Path = Path("prompts/translation.txt"),
+        retry: RetryPolicy = RetryPolicy(),
     ):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.glossary_path = Path(glossary_path)
+        self.retry = retry
         self._prompt_template = (
             prompt_path.read_text(encoding="utf-8") if prompt_path.exists() else _DEFAULT_PROMPT
         )
@@ -131,7 +135,6 @@ class Translator:
         raise TranslationError(f"片段 {offset}–{offset + len(batch) - 1} 重試後仍缺 {len(missing)} 段譯文")
 
     async def _call_api(self, prompt: str) -> str:
-        session = await self._get_session()
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         payload = {
             "model": self.model,
@@ -143,12 +146,18 @@ class Translator:
             "max_tokens": 8192,
             "stream": False,
         }
-        async with session.post(
-            f"{self.base_url}/v1/chat/completions", headers=headers, json=payload
-        ) as resp:
-            if resp.status != 200:
-                raise TranslationError(f"翻譯 API 失敗 ({resp.status}): {await resp.text()}")
-            data = await resp.json()
+
+        async def request() -> Dict[str, Any]:
+            session = await self._get_session()
+            async with session.post(
+                f"{self.base_url}/v1/chat/completions", headers=headers, json=payload
+            ) as resp:
+                if resp.status != 200:
+                    raise TranslationError(f"翻譯 API 失敗 ({resp.status}): {await resp.text()}",
+                                           resp.status, parse_retry_after(resp.headers.get("Retry-After")))
+                return await resp.json()
+
+        data = await call_with_retry("翻譯", request, self.retry)
         content = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
         if not content.strip():
             raise TranslationError("翻譯 API 回傳空內容")
@@ -168,7 +177,8 @@ if __name__ == "__main__":
 
     async def run():
         translator = Translator(
-            settings.api_base_url, settings.chat_model, settings.api_key, GLOSSARY_PATH
+            settings.api_base_url, settings.chat_model, settings.api_key, GLOSSARY_PATH,
+            retry=RetryPolicy(settings.api_max_retries, settings.api_retry_max_wait),
         )
         try:
             print(await translator.translate(f"[0] {args.text}", target_lang=args.lang))

@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     asr_model: str = Field(default="whisper-1", alias="ASR_MODEL")
     tts_model: str = Field(default="tts-1", alias="TTS_MODEL")
     tts_voice: str = Field(default="alloy", alias="TTS_VOICE")
+    api_max_retries: int = Field(default=3, ge=0, alias="API_MAX_RETRIES")
+    api_retry_max_wait: float = Field(default=60.0, ge=0, alias="API_RETRY_MAX_WAIT")
 
     # 本機狀態（任務進度、上傳紀錄）
     database_url: str = Field(default="sqlite:///data/video_dub.db", alias="DATABASE_URL")

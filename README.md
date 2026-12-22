@@ -49,6 +49,7 @@ start.bat        # Windows
 | `API_KEY` | 該服務的 API key |
 | `CHAT_MODEL` | 翻譯用模型，預設 `gpt-4o-mini` |
 | `ASR_MODEL`、`TTS_MODEL`、`TTS_VOICE` | 語音轉文字／文字轉語音模型與音色，預設 `whisper-1`、`tts-1`、`alloy` |
+| `API_MAX_RETRIES`、`API_RETRY_MAX_WAIT` | API 暫時失敗（429、5xx、連線中斷、逾時）時的重試次數與每次最長等待秒數，預設 3 次、60 秒 |
 | `YOUTUBE_*` | 見 [docs/YOUTUBE_API_SETUP.md](docs/YOUTUBE_API_SETUP.md) |
 | `BILIBILI_COOKIE`、`BILIBILI_CSRF` | 見 [docs/BILIBILI_API_SETUP.md](docs/BILIBILI_API_SETUP.md) |
 

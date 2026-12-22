@@ -26,6 +26,7 @@ from src.audio.audio_client import AudioClient, AudioApiError  # noqa: E402
 from src.pipeline import (  # noqa: E402
     format_ass_time, format_srt_time, place_on_timeline, resample, write_ass, write_srt,
 )
+from src.retry import RetryPolicy  # noqa: E402
 from src.translation.translator import (  # noqa: E402
     Translator, TranslationError, load_glossary, parse_translation,
 )
@@ -164,7 +165,8 @@ class TestTranslator:
             return web.Response(status=502, text="upstream down")
 
         server = await _fake_server(aiohttp_server, [("POST", "/v1/chat/completions", chat)])
-        t = Translator(str(server.make_url("")), "test-model", None, tmp_path / "none.yaml")
+        t = Translator(str(server.make_url("")), "test-model", None, tmp_path / "none.yaml",
+                       retry=RetryPolicy(max_retries=0))
         try:
             with pytest.raises(TranslationError, match="502"):
                 await t.translate("[0] Hi")

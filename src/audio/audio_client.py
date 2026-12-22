@@ -12,10 +12,12 @@ from typing import Any, Dict, Optional
 
 import aiohttp
 
+from src.retry import ApiStatusError, RetryPolicy, call_with_retry, parse_retry_after
+
 logger = logging.getLogger(__name__)
 
 
-class AudioApiError(RuntimeError):
+class AudioApiError(ApiStatusError):
     """語音 API 回應非 200"""
 
 
@@ -28,12 +30,14 @@ class AudioClient:
         tts_model: str = "tts-1",
         tts_voice: str = "alloy",
         timeout_seconds: int = 600,
+        retry: RetryPolicy = RetryPolicy(),
     ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.asr_model = asr_model
         self.tts_model = tts_model
         self.tts_voice = tts_voice
+        self.retry = retry
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._session: Optional[aiohttp.ClientSession] = None
 
@@ -51,6 +55,20 @@ class AudioClient:
 
     async def transcribe(self, audio_path: Path, language: Optional[str] = None) -> Dict[str, Any]:
         """語音轉文字，回傳 {"language": str, "segments": [{"start", "end", "text"}]}"""
+        data = await call_with_retry(
+            "ASR", lambda: self._post_transcription(audio_path, language), self.retry)
+
+        segments = [
+            {"start": float(s["start"]), "end": float(s["end"]), "text": s.get("text", "").strip()}
+            for s in data.get("segments", [])
+        ]
+        if not segments and data.get("text"):
+            # 沒有逐段時間軸時退回整段文字，時間軸用 duration
+            segments = [{"start": 0.0, "end": float(data.get("duration", 0.0)), "text": data["text"].strip()}]
+        return {"language": data.get("language", language or "auto"), "segments": segments}
+
+    async def _post_transcription(self, audio_path: Path, language: Optional[str]) -> Dict[str, Any]:
+        # 表單送出後不能重複使用，每次重試都要重建並重新開檔
         session = await self._get_session()
         form = aiohttp.FormData()
         form.add_field("model", self.asr_model)
@@ -64,22 +82,17 @@ class AudioClient:
             async with session.post(
                 f"{self.base_url}/v1/audio/transcriptions", data=form, headers=self._headers()
             ) as resp:
-                if resp.status != 200:
-                    raise AudioApiError(f"ASR 失敗 ({resp.status}): {await resp.text()}")
-                data = await resp.json()
+                await self._raise_for_status(resp, "ASR")
+                return await resp.json()
 
-        segments = [
-            {"start": float(s["start"]), "end": float(s["end"]), "text": s.get("text", "").strip()}
-            for s in data.get("segments", [])
-        ]
-        if not segments and data.get("text"):
-            # 沒有逐段時間軸時退回整段文字，時間軸用 duration
-            segments = [{"start": 0.0, "end": float(data.get("duration", 0.0)), "text": data["text"].strip()}]
-        return {"language": data.get("language", language or "auto"), "segments": segments}
+    @staticmethod
+    async def _raise_for_status(resp: aiohttp.ClientResponse, step: str):
+        if resp.status != 200:
+            raise AudioApiError(f"{step} 失敗 ({resp.status}): {await resp.text()}",
+                                resp.status, parse_retry_after(resp.headers.get("Retry-After")))
 
     async def synthesize(self, text: str, voice: Optional[str] = None, speed: float = 1.0) -> bytes:
         """文字轉語音，回傳 WAV 位元組"""
-        session = await self._get_session()
         payload = {
             "model": self.tts_model,
             "input": text,
@@ -87,12 +100,16 @@ class AudioClient:
             "response_format": "wav",
             "speed": speed,
         }
-        async with session.post(
-            f"{self.base_url}/v1/audio/speech", json=payload, headers=self._headers()
-        ) as resp:
-            if resp.status != 200:
-                raise AudioApiError(f"TTS 失敗 ({resp.status}): {await resp.text()}")
-            return await resp.read()
+
+        async def request() -> bytes:
+            session = await self._get_session()
+            async with session.post(
+                f"{self.base_url}/v1/audio/speech", json=payload, headers=self._headers()
+            ) as resp:
+                await self._raise_for_status(resp, "TTS")
+                return await resp.read()
+
+        return await call_with_retry("TTS", request, self.retry)
 
 
 if __name__ == "__main__":
@@ -116,6 +133,7 @@ if __name__ == "__main__":
         client = AudioClient(
             settings.api_base_url, settings.api_key,
             settings.asr_model, settings.tts_model, settings.tts_voice,
+            retry=RetryPolicy(settings.api_max_retries, settings.api_retry_max_wait),
         )
         try:
             if args.cmd == "asr":
