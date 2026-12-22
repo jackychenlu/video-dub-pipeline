@@ -18,6 +18,17 @@ from typing import Optional, Dict, Any, List
 
 logger = logging.getLogger(__name__)
 
+# 版權類型：設定與指令列用的名稱 → Bilibili 的代碼
+COPYRIGHT_TYPES = {"original": 1, "repost": 2}  # 自製、轉載
+
+
+def check_copyright(copyright: int, source: str):
+    """Bilibili 規定轉載要填來源；不合規定就丟 ValueError"""
+    if copyright not in COPYRIGHT_TYPES.values():
+        raise ValueError(f"不支援的版權類型: {copyright}（1=自製，2=轉載）")
+    if copyright == COPYRIGHT_TYPES["repost"] and not source.strip():
+        raise ValueError("Bilibili 投稿選擇轉載時必須填寫來源（BILIBILI_SOURCE 或 --bilibili-source）")
+
 
 class BilibiliUploader:
     """Bilibili 上傳器"""
@@ -108,6 +119,10 @@ class BilibiliUploader:
         Returns:
             {"bvid": "...", "aid": ..., "url": "https://www.bilibili.com/video/...", "status": "uploaded"}
         """
+        check_copyright(copyright, source)
+        if copyright == COPYRIGHT_TYPES["repost"]:
+            no_reprint = 0  # 「未經授權禁止轉載」只能由原作者聲明
+
         session = await self._get_session()
         mid = await self._get_mid()
 
@@ -380,6 +395,9 @@ if __name__ == "__main__":
     parser.add_argument("--description", default="", help="描述")
     parser.add_argument("--tags", default="", help="標籤（逗號分隔）")
     parser.add_argument("--cover", help="封面圖片")
+    parser.add_argument("--copyright", choices=list(COPYRIGHT_TYPES), default="original",
+                        help="original=自製，repost=轉載")
+    parser.add_argument("--source", default="", help="轉載來源（選 repost 時必填）")
     args = parser.parse_args()
 
     async def run():
@@ -388,7 +406,9 @@ if __name__ == "__main__":
             args.title,
             description=args.description,
             tags=args.tags.split(",") if args.tags else [],
-            cover_path=Path(args.cover) if args.cover else None
+            cover_path=Path(args.cover) if args.cover else None,
+            copyright=COPYRIGHT_TYPES[args.copyright],
+            source=args.source,
         )
         print(json.dumps(result, ensure_ascii=False, indent=2))
 

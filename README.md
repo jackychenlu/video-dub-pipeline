@@ -52,6 +52,7 @@ start.bat        # Windows
 | `API_MAX_RETRIES`、`API_RETRY_MAX_WAIT` | API 暫時失敗（429、5xx、連線中斷、逾時）時的重試次數與每次最長等待秒數，預設 3 次、60 秒 |
 | `YOUTUBE_*` | 見 [docs/YOUTUBE_API_SETUP.md](docs/YOUTUBE_API_SETUP.md) |
 | `BILIBILI_COOKIE`、`BILIBILI_CSRF` | 見 [docs/BILIBILI_API_SETUP.md](docs/BILIBILI_API_SETUP.md) |
+| `BILIBILI_COPYRIGHT`、`BILIBILI_SOURCE` | 投稿標為自製（`original`，預設）或轉載（`repost`，須填來源），見 [如何選擇](docs/BILIBILI_API_SETUP.md#自製或轉載) |
 
 ## 使用
 
