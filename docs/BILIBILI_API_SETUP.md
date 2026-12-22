@@ -40,6 +40,36 @@ BILIBILI_CSRF=你的_bili_jct_值
 
 ---
 
+## 自製或轉載
+
+投稿時要標明影片是自製還是轉載，**預設是自製**。請依影片來源選擇：
+
+| 情況 | 設定 | 來源 |
+|------|------|------|
+| 影片是你自己拍攝、製作的 | `original`（自製） | 不用填 |
+| 翻譯、配音或搬運他人的影片 | `repost`（轉載） | 必填，例如原影片網址 |
+
+加上翻譯、字幕或配音，不會讓他人的影片變成自製。標為轉載也不代表已取得授權，上傳前仍要先確認你有權使用。
+實際認定以 Bilibili 的投稿規範為準。
+
+長期設定寫在 `config/.env`（目錄監控也會套用）：
+
+```bash
+BILIBILI_COPYRIGHT=repost
+BILIBILI_SOURCE=https://example.com/original-video
+```
+
+或在單次執行時用指令列指定，會蓋過 `config/.env`：
+
+```bash
+python -m src.pipeline --input talk.mp4 --upload bilibili \
+  --bilibili-copyright repost --bilibili-source "https://example.com/original-video"
+```
+
+選了轉載但沒填來源時，會在開始處理前就停下。同一次執行的所有影片共用同一個來源，來源不同的影片請分開執行。
+
+---
+
 ## 方式二：官方開放平台（需企業認證）
 
 適用於：MCN 機構、企業號、大量上傳需求
