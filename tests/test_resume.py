@@ -178,6 +178,17 @@ async def test_failed_upload_keeps_results_for_retry(harness):
     assert calls == {"asr": 0, "translate": 0, "tts": 0, "mux": 1}
 
 
+async def test_upload_timeout_is_a_failure_even_without_message(harness):
+    class Uploader:
+        async def upload(self, *args, **kwargs):
+            raise TimeoutError  # str() 是空字串
+    harness.uploader = Uploader()
+    for expected_tts in (3, 0):  # 第二次會再試著上傳，且沿用暫存
+        result, calls = await harness.run()
+        assert result["uploads"]["youtube"] == {"error": "TimeoutError"}
+        assert calls["tts"] == expected_tts
+
+
 async def test_unreadable_tts_response_is_not_saved(harness, monkeypatch):
     monkeypatch.setattr(sys.modules[__name__], "wav", lambda: b"not audio")
     result, _ = await harness.run()

@@ -347,7 +347,7 @@ class VideoDubPipeline:
                     **extra,
                 )
             except Exception as e:
-                result = {"error": str(e)}
+                result = {"error": str(e) or type(e).__name__}  # 空字串會被當成上傳成功
 
             if result.get("error"):
                 logger.error(f"  {platform} 上傳失敗: {result['error']}")
