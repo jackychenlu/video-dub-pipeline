@@ -78,7 +78,7 @@ class Harness:
         p.translator.translate_segments = translate_segments
         p.muxer.mux = mux
         p.muxer.extract_audio = lambda src, dst: True
-        p.muxer.check_input = lambda path: {}
+        p.muxer.check_input = lambda path: {"streams": [{"codec_type": "video"}, {"codec_type": "audio"}]}
         p.muxer.check_extracted_audio = lambda src, audio: None
         p.muxer.get_duration = lambda path: 3.0
         try:
