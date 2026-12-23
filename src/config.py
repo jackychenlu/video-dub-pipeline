@@ -6,8 +6,15 @@ Configuration - 統一設定載入（config/.env 與環境變數）
 from pathlib import Path
 from typing import Literal, Optional
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+# config/.env.example 裡上傳憑證的範例值；沒改過就等於沒設定
+PLACEHOLDER_CREDENTIALS = {
+    "your_client_id.apps.googleusercontent.com", "your_client_secret",
+    "SESSDATA=xxx; bili_jct=xxx; DedeUserID=xxx", "your_bili_jct_value",
+}
 
 
 class Settings(BaseSettings):
@@ -47,6 +54,11 @@ class Settings(BaseSettings):
     bilibili_csrf: Optional[str] = Field(default=None, alias="BILIBILI_CSRF")
     bilibili_copyright: Literal["original", "repost"] = Field(default="original", alias="BILIBILI_COPYRIGHT")
     bilibili_source: str = Field(default="", alias="BILIBILI_SOURCE")
+
+    @field_validator("youtube_client_id", "youtube_client_secret", "bilibili_cookie", "bilibili_csrf")
+    @classmethod
+    def _ignore_placeholder(cls, value: Optional[str]) -> Optional[str]:
+        return None if value in PLACEHOLDER_CREDENTIALS else value
 
     # 處理參數
     default_target_lang: str = Field(default="zh-TW", alias="DEFAULT_TARGET_LANG")

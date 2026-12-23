@@ -44,13 +44,13 @@
    ```
 3. **儲存**
 
-## 6. 寫入 .env
+## 6. 寫入 config/.env
 
 ```bash
 # 複製範本
-copy config\.env.example .env
+copy config\.env.example config\.env
 
-# 編輯 .env 填入：
+# 編輯 config\.env 填入：
 YOUTUBE_CLIENT_ID=你的用戶端ID.apps.googleusercontent.com
 YOUTUBE_CLIENT_SECRET=你的用戶端密碼
 YOUTUBE_REDIRECT_URI=http://localhost:8080/oauth2callback

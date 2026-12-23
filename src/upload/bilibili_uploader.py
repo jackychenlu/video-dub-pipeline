@@ -6,7 +6,6 @@ Bilibili Uploader - B站上傳模組
 以 Cookie 呼叫網頁端介面可能違反其服務條款，帳號可能被限制或封禁；使用與否及後果由使用者自行承擔。
 """
 
-import os
 import json
 import logging
 import asyncio
@@ -15,6 +14,8 @@ import aiohttp
 import aiofiles
 from pathlib import Path
 from typing import Optional, Dict, Any, List
+
+from src.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +46,9 @@ class BilibiliUploader:
         cookie: Optional[str] = None,
         csrf: Optional[str] = None
     ):
-        self.cookie = cookie or os.getenv("BILIBILI_COOKIE")
-        self.csrf = csrf or os.getenv("BILIBILI_CSRF")
+        # 走 settings 才讀得到 config/.env；同名的環境變數仍優先
+        self.cookie = cookie or settings.bilibili_cookie
+        self.csrf = csrf or settings.bilibili_csrf
 
         if not self.cookie:
             raise ValueError("缺少 BILIBILI_COOKIE")
