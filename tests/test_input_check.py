@@ -92,6 +92,7 @@ async def test_bad_input_fails_before_asr(probe, video, tmp_path, info, message)
 async def test_normal_input_reaches_asr(probe, video, tmp_path, monkeypatch):
     probe({"streams": [VIDEO, AUDIO]})
     monkeypatch.setattr(FFmpegMuxer, "extract_audio", lambda self, src, dst: True)
+    monkeypatch.setattr(FFmpegMuxer, "check_extracted_audio", lambda self, src, audio: None)
     result, _, asr_calls = await _run(video, tmp_path)
     assert len(asr_calls) == 1
     assert result["error"] == "已走到 ASR"
@@ -106,6 +107,44 @@ def test_missing_ffprobe_is_not_reported_as_broken_file(video, monkeypatch):
     monkeypatch.setattr("src.video.ffmpeg_muxer.shutil.which", lambda name: None)
     with pytest.raises(RuntimeError, match="找不到 ffprobe"):
         FFmpegMuxer().check_input(video)
+
+
+@needs_ffmpeg
+async def test_half_downloaded_file_with_header_first_stops_before_asr(tmp_path):
+    """moov 在檔頭的 mp4 只下載一半：ffprobe 看起來正常，仍要在 ASR 前擋下"""
+    whole, half = tmp_path / "whole.mp4", tmp_path / "half.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=10",
+                    "-f", "lavfi", "-i", "sine=duration=10", "-movflags", "+faststart", str(whole)], check=True)
+    data = whole.read_bytes()
+    half.write_bytes(data[:len(data) // 2])
+
+    FFmpegMuxer().check_input(half)  # 只看串流資訊時看不出問題
+    result, _, asr_calls = await _run(half, tmp_path)
+    assert asr_calls == [] and "損壞或不完整" in result["error"]
+
+
+@needs_ffmpeg
+async def test_whole_file_is_not_mistaken_for_truncated(tmp_path):
+    for name in ("a.mp4", "a.mkv", "a.webm", "a.avi", "a.flv"):
+        path = tmp_path / name
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=3",
+                        "-f", "lavfi", "-i", "sine=duration=3", str(path)], check=True)
+        muxer, audio = FFmpegMuxer(), tmp_path / f"{name}.mp3"
+        assert muxer.extract_audio(path, audio)
+        muxer.check_extracted_audio(path, audio)
+
+
+@needs_ffmpeg
+def test_audio_tracks_of_different_length_are_not_mistaken_for_truncated(tmp_path):
+    """第一軌 6 秒、第二軌 3 秒且標為預設；ffmpeg 會自動選第二軌"""
+    path, audio = tmp_path / "two.mp4", tmp_path / "two.mp3"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=6",
+                    "-f", "lavfi", "-i", "sine=duration=6", "-f", "lavfi", "-i", "anullsrc=cl=stereo:d=3",
+                    "-map", "0", "-map", "1", "-map", "2",
+                    "-disposition:a:0", "0", "-disposition:a:1", "default", str(path)], check=True)
+    muxer = FFmpegMuxer()
+    assert muxer.extract_audio(path, audio) and muxer.get_duration(audio) < 4
+    muxer.check_extracted_audio(path, audio)
 
 
 @needs_ffmpeg

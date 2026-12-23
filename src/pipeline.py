@@ -240,6 +240,7 @@ class VideoDubPipeline:
             audio_path = Path(tmp) / f"{input_path.stem}.mp3"
             if not self.muxer.extract_audio(input_path, audio_path):
                 raise RuntimeError("抽取音訊失敗")
+            self.muxer.check_extracted_audio(input_path, audio_path)
             asr_result = await self.audio.transcribe(audio_path)
         segments = asr_result["segments"]
         logger.info(f"  偵測語言: {asr_result['language']}, 片段數: {len(segments)}")
