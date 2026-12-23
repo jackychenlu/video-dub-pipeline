@@ -177,7 +177,9 @@ class VideoDubPipeline:
 
         try:
             # 先擋下不能處理的檔案，避免白白呼叫 ASR、翻譯與 TTS
-            self.muxer.check_input(input_path)
+            has_video = self.muxer.has_video(self.muxer.check_input(input_path))
+            if not has_video:
+                logger.info("  輸入檔沒有影像，只輸出配音與字幕，不合成影片也不上傳")
 
             update_task_status(task_id, TaskStatus.PROCESSING, "ASR 進行中")
             logger.info("步驟 1/5: ASR 轉錄中...")
@@ -200,20 +202,21 @@ class VideoDubPipeline:
             dub_sync = await self._synthesize_dub(
                 bilingual, dub_audio_path, self.muxer.get_duration(input_path), cache)
 
-            update_task_status(task_id, TaskStatus.PROCESSING, "影片合成中")
-            logger.info("步驟 5/5: 影片合成中...")
-            final_video = output_dir / f"{video_name}.{self.target_lang}.mp4"
-            if not self.muxer.mux(
-                video_path=input_path, audio_path=dub_audio_path,
-                subtitle_path=ass_path if self.hard_subtitles else srt_path, output_path=final_video,
-            ):
-                raise RuntimeError("ffmpeg 合成失敗")
-            logger.info(f"完成: {final_video}")
-
-            uploads = await self._upload(task_id, input_key, video_name, final_video)
+            final_video, uploads = None, {}
+            if has_video:
+                update_task_status(task_id, TaskStatus.PROCESSING, "影片合成中")
+                logger.info("步驟 5/5: 影片合成中...")
+                final_video = output_dir / f"{video_name}.{self.target_lang}.mp4"
+                if not self.muxer.mux(
+                    video_path=input_path, audio_path=dub_audio_path,
+                    subtitle_path=ass_path if self.hard_subtitles else srt_path, output_path=final_video,
+                ):
+                    raise RuntimeError("ffmpeg 合成失敗")
+                uploads = await self._upload(task_id, input_key, video_name, final_video)
+            logger.info(f"完成: {final_video or dub_audio_path}")
 
             result = {
-                "output_video": str(final_video), "subtitle_srt": str(srt_path),
+                "output_video": str(final_video) if final_video else None, "subtitle_srt": str(srt_path),
                 "subtitle_ass": str(ass_path), "dub_audio": str(dub_audio_path),
                 "dub_sync": dub_sync, "uploads": uploads,
             }

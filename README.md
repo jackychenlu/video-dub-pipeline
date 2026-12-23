@@ -69,7 +69,10 @@ start.bat        # Windows
 .venv/Scripts/python -m src.audio.audio_client tts "測試語音合成" --out test.wav
 ```
 
-開始前會先檢查輸入檔：損壞或不完整、純音訊（沒有影像）或沒有聲音的檔案會直接標為失敗，不會呼叫 API。
+開始前會先檢查輸入檔：損壞或不完整、或沒有聲音的檔案會直接標為失敗，不會呼叫 API。
+
+只有聲音的檔案（例如 Podcast 的 mp3、m4a）也可以處理，但只輸出配音 `.dub.wav` 與字幕 `.srt`、`.ass`，不合成影片，也不上傳。
+這類檔案請用 `--input` 直接指定；指定目錄或目錄監控時，只會挑影片副檔名的檔案。
 
 輸出在 `videos/output/`：`<名稱>.zh-TW.mp4`、`.srt`、`.ass`、`<名稱>.dub.wav`。任務進度與上傳紀錄在 `data/video_dub.db`。
 

@@ -24,8 +24,6 @@ AUDIO = {"codec_type": "audio"}
 
 BAD_INPUTS = [
     pytest.param({}, "損壞或不完整", id="損壞"),
-    pytest.param({"streams": [AUDIO]}, "純音訊檔", id="純音訊"),
-    pytest.param({"streams": [AUDIO, COVER]}, "純音訊檔", id="純音訊加封面"),
     pytest.param({"streams": [VIDEO]}, "沒有聲音", id="無音訊"),
 ]
 
@@ -89,13 +87,23 @@ async def test_bad_input_fails_before_asr(probe, video, tmp_path, info, message)
     assert task.status == models.TaskStatus.FAILED and message in task.message
 
 
-async def test_normal_input_reaches_asr(probe, video, tmp_path, monkeypatch):
-    probe({"streams": [VIDEO, AUDIO]})
+@pytest.mark.parametrize("streams", [
+    pytest.param([VIDEO, AUDIO], id="正常"),
+    pytest.param([AUDIO], id="純音訊"),
+])
+async def test_usable_input_reaches_asr(probe, video, tmp_path, monkeypatch, streams):
+    probe({"streams": streams})
     monkeypatch.setattr(FFmpegMuxer, "extract_audio", lambda self, src, dst: True)
     monkeypatch.setattr(FFmpegMuxer, "check_extracted_audio", lambda self, src, audio: None)
     result, _, asr_calls = await _run(video, tmp_path)
     assert len(asr_calls) == 1
     assert result["error"] == "已走到 ASR"
+
+
+def test_embedded_cover_is_not_video():
+    assert FFmpegMuxer.has_video({"streams": [VIDEO, AUDIO]})
+    assert not FFmpegMuxer.has_video({"streams": [AUDIO]})
+    assert not FFmpegMuxer.has_video({"streams": [AUDIO, COVER]})
 
 
 def test_missing_file(tmp_path):
@@ -168,6 +176,7 @@ async def test_real_files(tmp_path):
 
     muxer = FFmpegMuxer()
     assert len(muxer.check_input(normal)["streams"]) == 2
-    for path, message in ((silent, "沒有聲音"), (audio_only, "純音訊檔"), (truncated, "損壞或不完整")):
+    assert not muxer.has_video(muxer.check_input(audio_only))
+    for path, message in ((silent, "沒有聲音"), (truncated, "損壞或不完整")):
         with pytest.raises(InputFileError, match=message):
             muxer.check_input(path)

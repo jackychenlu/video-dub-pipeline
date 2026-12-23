@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 class InputFileError(RuntimeError):
-    """輸入檔無法處理（損壞、沒有影像或沒有聲音）"""
+    """輸入檔無法處理（損壞、不完整或沒有聲音）"""
 
 
 class FFmpegMuxer:
@@ -201,16 +201,17 @@ class FFmpegMuxer:
         if not streams:
             raise InputFileError("輸入檔損壞或不完整，無法讀取")
 
-        # 音樂檔的內嵌封面也會列成影像串流，不算影片
-        has_video = any(
-            s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")
-            for s in streams
-        )
-        if not has_video:
-            raise InputFileError("輸入檔沒有影像（純音訊檔），無法合成影片")
         if not any(s.get("codec_type") == "audio" for s in streams):
             raise InputFileError("輸入檔沒有聲音，無法辨識語音")
         return info
+
+    @staticmethod
+    def has_video(info: dict) -> bool:
+        """ffprobe 資訊裡有沒有影像；音樂檔的內嵌封面也會列成影像串流，不算影片"""
+        return any(
+            s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")
+            for s in info.get("streams") or []
+        )
 
     def check_extracted_audio(self, video_path: Path, audio_path: Path):
         """
