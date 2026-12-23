@@ -24,7 +24,7 @@ SOURCE = "https://example.com/original"
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch):
-    monkeypatch.setenv("BILIBILI_COOKIE", "SESSDATA=x; bili_jct=y; DedeUserID=1")
+    monkeypatch.setattr(settings, "bilibili_cookie", "SESSDATA=x; bili_jct=y; DedeUserID=1")
     monkeypatch.setattr(settings, "bilibili_copyright", "original")
     monkeypatch.setattr(settings, "bilibili_source", "")
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)

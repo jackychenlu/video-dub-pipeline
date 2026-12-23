@@ -17,6 +17,8 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 from googleapiclient.errors import HttpError
 
+from src.config import settings
+
 logger = logging.getLogger(__name__)
 
 # YouTube API 範圍
@@ -30,13 +32,14 @@ class YouTubeUploader:
         self,
         client_id: Optional[str] = None,
         client_secret: Optional[str] = None,
-        redirect_uri: str = "http://localhost:8080/oauth2callback",
-        token_path: str = "./tokens/youtube_token.json"
+        redirect_uri: Optional[str] = None,
+        token_path: Optional[str] = None
     ):
-        self.client_id = client_id or os.getenv("YOUTUBE_CLIENT_ID")
-        self.client_secret = client_secret or os.getenv("YOUTUBE_CLIENT_SECRET")
-        self.redirect_uri = redirect_uri or os.getenv("YOUTUBE_REDIRECT_URI")
-        self.token_path = Path(token_path or os.getenv("YOUTUBE_TOKEN_PATH", "./tokens/youtube_token.json"))
+        # 走 settings 才讀得到 config/.env；同名的環境變數仍優先
+        self.client_id = client_id or settings.youtube_client_id
+        self.client_secret = client_secret or settings.youtube_client_secret
+        self.redirect_uri = redirect_uri or settings.youtube_redirect_uri
+        self.token_path = Path(token_path or settings.youtube_token_path)
         self.token_path.parent.mkdir(parents=True, exist_ok=True)
 
         self._service = None

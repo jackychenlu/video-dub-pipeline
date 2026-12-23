@@ -29,7 +29,7 @@
 | `DedeUserID` | 用戶數字 ID | 長期 |
 | `sid` | Session ID | 短期 |
 
-### 3. 寫入 .env
+### 3. 寫入 config/.env
 
 ```bash
 BILIBILI_COOKIE=SESSDATA=xxx; bili_jct=xxx; DedeUserID=xxx
