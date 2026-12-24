@@ -45,7 +45,7 @@ class Harness:
         if self.fail_on == step:
             raise RuntimeError(f"{step} 掛了")
 
-    async def run(self, lang="zh-TW", model="chat-1", **audio_overrides):
+    async def run(self, lang="zh-TW", model="chat-1", review=False, use_review=False, **audio_overrides):
         """回傳 (結果, 這次各步驟的呼叫次數)"""
         self.calls.clear()
         p = VideoDubPipeline(target_lang=lang, model=model)
@@ -82,7 +82,7 @@ class Harness:
         p.muxer.check_extracted_audio = lambda src, audio: None
         p.muxer.get_duration = lambda path: 3.0
         try:
-            result = await p.process_video(self.video, self.out)
+            result = await p.process_video(self.video, self.out, review=review, use_review=use_review)
         finally:
             await p.close()
         return result, {k: self.calls[k] for k in ("asr", "translate", "tts", "mux")}

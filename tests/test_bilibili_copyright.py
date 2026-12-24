@@ -118,8 +118,8 @@ async def test_command_line_options_reach_pipeline(monkeypatch, tmp_path):
         def __init__(self, **kwargs):
             seen.update(kwargs)
 
-        async def process_video(self, *args):
-            pass
+        async def process_video(self, *args, **kwargs):
+            return {"success": True}
 
         async def close(self):
             pass

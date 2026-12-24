@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     tts_fit_threshold: float = Field(default=1.1, ge=1.0, alias="TTS_FIT_THRESHOLD")
     tts_max_speed: float = Field(default=1.5, ge=1.0, le=4.0, alias="TTS_MAX_SPEED")
 
+    background_volume: float = Field(default=0.0, ge=0.0, le=1.0, alias="BACKGROUND_VOLUME")
+    keep_original_audio: bool = Field(default=False, alias="KEEP_ORIGINAL_AUDIO")
+
     # 目錄
     input_dir: str = Field(default="./videos/input", alias="INPUT_DIR")
     output_dir: str = Field(default="./videos/output", alias="OUTPUT_DIR")

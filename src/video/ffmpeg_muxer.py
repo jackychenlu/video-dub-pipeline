@@ -43,7 +43,8 @@ class FFmpegMuxer:
         subtitle_path: Path,
         output_path: Path,
         keep_original_audio: bool = False,
-        subtitle_lang: str = "zh-TW"
+        subtitle_lang: str = "zh-TW",
+        background_volume: float = 0.0,
     ) -> bool:
         """
         合成影片
@@ -55,6 +56,7 @@ class FFmpegMuxer:
             output_path: 輸出路徑
             keep_original_audio: 保留原音軌（雙音軌）
             subtitle_lang: 字幕語言代碼
+            background_volume: 原片聲音墊在配音底下的音量（0 到 1），0 為不加入
 
         Returns:
             成功與否
@@ -64,7 +66,8 @@ class FFmpegMuxer:
         # 建構指令
         cmd = self._build_cmd(
             video_path, audio_path, subtitle_path, output_path,
-            keep_original_audio, subtitle_lang
+            keep_original_audio, subtitle_lang, background_volume,
+            self._mix_duration(video_path, audio_path) if background_volume > 0 else None,
         )
 
         logger.info(f"FFmpeg 指令: {' '.join(cmd)}")
@@ -97,7 +100,9 @@ class FFmpegMuxer:
         subtitle_path: Path,
         output_path: Path,
         keep_original_audio: bool,
-        subtitle_lang: str
+        subtitle_lang: str,
+        background_volume: float = 0.0,
+        mix_duration: Optional[float] = None,
     ) -> list:
         """建構 FFmpeg 指令：輸入 0=影片、1=配音、2=字幕（僅軟字幕）"""
         cmd = ["ffmpeg", "-y"]  # 覆寫輸出
@@ -110,11 +115,15 @@ class FFmpegMuxer:
         cmd += ["-i", str(video_path), "-i", str(audio_path)]
 
         filter_args = []
-        map_args = ["-map", "0:v", "-map", "1:a"]
+        if background_volume > 0:
+            filter_args += ["-filter_complex", self._background_filter(background_volume, mix_duration)]
+            map_args = ["-map", "0:v", "-map", "[mixed]"]
+        else:
+            map_args = ["-map", "0:v", "-map", "1:a"]
 
         if self.hard_subtitles:
             # 硬字幕：燒錄進畫面；-vf 作用在對應出去的 0:v
-            filter_args = ["-vf", f"subtitles=filename='{self.escape_filter_path(subtitle_path)}'"]
+            filter_args += ["-vf", f"subtitles=filename='{self.escape_filter_path(subtitle_path)}'"]
         else:
             # 軟字幕：第三個輸入當字幕軌
             cmd += ["-i", str(subtitle_path)]
@@ -122,10 +131,11 @@ class FFmpegMuxer:
 
         # 原音軌處理
         if keep_original_audio:
-            map_args += ["-map", "0:a"]
-            # 設定音軌元資料
+            map_args += ["-map", "0:a:0"]
+            # 設定音軌元資料；播放器與上傳平台預設用配音
             cmd += ["-metadata:s:a:0", "title=Dubbed",
-                    "-metadata:s:a:1", "title=Original"]
+                    "-metadata:s:a:1", "title=Original",
+                    "-disposition:a:0", "default", "-disposition:a:1", "0"]
 
         # 字幕元資料
         if not self.hard_subtitles:
@@ -163,6 +173,25 @@ class FFmpegMuxer:
         cmd += [str(output_path)]
 
         return cmd
+
+    def _mix_duration(self, video_path: Path, audio_path: Path) -> Optional[float]:
+        """混音長度取影片與配音較長的一個，兩邊都不會被截掉"""
+        durations = [d for d in (self.get_duration(video_path), self.get_duration(audio_path)) if d]
+        return max(durations) if durations else None
+
+    @staticmethod
+    def _background_filter(volume: float, duration: Optional[float]) -> str:
+        """原片聲音（輸入 0）先降到指定音量，有配音（輸入 1）的時候再自動壓低，然後疊在一起"""
+        # 側鏈壓縮會在其中一邊結束時停下來，所以兩邊都補靜音到同樣長度
+        pad = f",apad=whole_dur={duration:.3f}" if duration else ""
+        layout = "aformat=sample_rates=48000:channel_layouts=stereo"
+        return (
+            f"[0:a:0]aresample=async=1:first_pts=0,{layout},volume={volume:.3f}{pad}[bg];"
+            # 單聲道直接複製到左右聲道；交給 ffmpeg 自動轉換會小 3 dB
+            f"[1:a]aformat=sample_rates=48000:channel_layouts=mono,pan=stereo|c0=c0|c1=c0{pad},asplit=2[dub][key];"
+            "[bg][key]sidechaincompress=threshold=0.02:ratio=3:attack=20:release=400[ducked];"
+            "[dub][ducked]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95:level=false[mixed]"
+        )
 
     @staticmethod
     def escape_filter_path(path: Path) -> str:

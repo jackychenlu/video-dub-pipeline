@@ -60,6 +60,9 @@ start.bat        # Windows
 # 處理目錄內所有影片（或指定單一檔案）
 .venv/Scripts/python -m src.pipeline --input videos/input --lang zh-TW --upload youtube,bilibili
 
+# 保留原片的音樂與環境音，墊在配音底下（0～1）
+.venv/Scripts/python -m src.pipeline --input videos/input --background-volume 0.3
+
 # 監控目錄，新影片寫入完成後自動處理
 .venv/Scripts/python scripts/watch_folder.py --upload youtube,bilibili
 
@@ -74,7 +77,43 @@ start.bat        # Windows
 只有聲音的檔案（例如 Podcast 的 mp3、m4a）也可以處理，但只輸出配音 `.dub.wav` 與字幕 `.srt`、`.ass`，不合成影片，也不上傳。
 這類檔案請用 `--input` 直接指定；指定目錄或目錄監控時，只會挑影片副檔名的檔案。
 
+多支影片處理完會列出每支的結果；有任何一支失敗、上傳失敗，或目錄裡沒有影片時，結束碼為 1。
+
 輸出在 `videos/output/`：`<名稱>.zh-TW.mp4`、`.srt`、`.ass`、`<名稱>.dub.wav`。任務進度與上傳紀錄在 `data/video_dub.db`。
+
+## 配音前先校稿
+
+機器翻譯難免有錯。先停在翻譯，改好再配音：
+
+```bash
+# 1. 只做到翻譯，產生 videos/output/<名稱>.zh-TW.review.srt
+.venv/Scripts/python -m src.pipeline --input videos/input/demo.mp4 --review
+
+# 2. 用文字或字幕編輯器改校稿檔，再用它配音；不會再呼叫 ASR 與翻譯 API
+.venv/Scripts/python -m src.pipeline --input videos/input/demo.mp4 --use-review --upload youtube
+```
+
+```
+12
+00:00:41,200 --> 00:00:44,000
+# Let's ship it on Friday.
+我們星期五上線。
+```
+
+- `# ` 開頭的是原文，只用來對照和做雙語字幕，不會念出來；刪掉就變成單語字幕。
+- 譯文、時間都可以改，刪掉整段就不配音。
+- 已有校稿檔時，`--review` 不會覆蓋它。要重新產生請先刪除。
+
+## 保留原片聲音
+
+預設的成品只有配音。需要原片的音樂與環境音時：
+
+| 做法 | 命令列 | `config/.env` |
+|---|---|---|
+| 墊在配音底下，有人聲時自動壓低 | `--background-volume 0.3` | `BACKGROUND_VOLUME=0.3` |
+| 另存成第二條音軌，播放器可以切換 | `--keep-original-audio` | `KEEP_ORIGINAL_AUDIO=true` |
+
+墊底用的是整條原音軌，所以也聽得到小聲的原講者。只有聲音的檔案不套用這兩項。
 
 ## 失敗後續跑
 
@@ -112,6 +151,7 @@ prompts/           translation.txt（翻譯提示詞）
 src/pipeline.py    主管線
 src/audio/         語音客戶端（ASR、TTS）
 src/translation/   翻譯客戶端
+src/review.py      校稿檔讀寫
 src/video/         ffmpeg 抽音訊、合成
 src/upload/        YouTube、Bilibili 上傳
 src/db/            SQLite：任務、上傳紀錄
