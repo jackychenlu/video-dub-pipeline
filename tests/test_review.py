@@ -35,10 +35,10 @@ def read_text(tmp_path, text, encoding="utf-8"):
 def test_edits_from_other_editors(tmp_path):
     """BOM、CRLF、改過時間、刪掉原文或整段、順序打亂都要能讀"""
     out = read_text(tmp_path, "1\r\n00:00:05,500 --> 00:00:06.5\r\n新譯文\r\n第二行\r\n\r\n"
-                              "2\r\n00:00:01,000 --> 00:00:02,000\r\n#hi\r\n嗨\r\n\r\n"
+                              "2\r\n00:00:01,000 --> 00:00:02,000\r\n# hi\r\n#嗨\r\n\r\n"
                               "3\r\n00:00:08,000 --> 00:00:09,000\r\n\r\n", "utf-8-sig")
     assert out == [
-        {"start": 1.0, "end": 2.0, "text": "hi", "target_text": "嗨", "bilingual_text": "hi\n嗨"},
+        {"start": 1.0, "end": 2.0, "text": "hi", "target_text": "#嗨", "bilingual_text": "hi\n#嗨"},
         {"start": 5.5, "end": 6.5, "text": "", "target_text": "新譯文\n第二行", "bilingual_text": "新譯文\n第二行"},
     ]
 

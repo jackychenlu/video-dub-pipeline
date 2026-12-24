@@ -87,9 +87,9 @@ def _attach(segments: List[dict], body: List[str]):
     """把累積的內文行放進最後一段"""
     if not segments:
         return
-    mark = SOURCE_PREFIX.strip()
-    source = [line[len(mark):].strip() for line in body if line.startswith(mark)]
-    target = [line for line in body if line and not line.startswith(mark)]
+    # 只認「# 」：譯文本身可能以 #標籤 開頭
+    source = [line[len(SOURCE_PREFIX):].strip() for line in body if line.startswith(SOURCE_PREFIX)]
+    target = [line for line in body if line and line != "#" and not line.startswith(SOURCE_PREFIX)]
     segment = segments[-1]
     segment["text"] = "\n".join(line for line in source if line)
     segment["target_text"] = "\n".join(target)
