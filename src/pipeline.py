@@ -25,6 +25,7 @@ from src.db.models import (
 from src.audio.audio_client import AudioClient
 from src.resume import ResumeCache
 from src.retry import RetryPolicy
+from src.review import read_review, review_path, write_review
 from src.translation.translator import Translator
 from src.video.ffmpeg_muxer import FFmpegMuxer
 
@@ -130,8 +131,13 @@ class VideoDubPipeline:
 
     def __init__(self, target_lang: str = "zh-TW", hard_subtitles: bool = False,
                  upload_platforms: Optional[List[str]] = None, model: Optional[str] = None,
-                 bilibili_copyright: Optional[str] = None, bilibili_source: Optional[str] = None):
+                 bilibili_copyright: Optional[str] = None, bilibili_source: Optional[str] = None,
+                 background_volume: Optional[float] = None, keep_original_audio: Optional[bool] = None):
         self.target_lang = target_lang
+        self.background_volume = (
+            settings.background_volume if background_volume is None else background_volume)
+        self.keep_original_audio = (
+            settings.keep_original_audio if keep_original_audio is None else keep_original_audio)
         self.hard_subtitles = hard_subtitles
         self.upload_platforms = upload_platforms or []
 
@@ -168,8 +174,14 @@ class VideoDubPipeline:
             if close is not None:
                 await close()
 
-    async def process_video(self, input_path: Path, output_dir: Path) -> dict:
-        """處理單支影片；每次處理都建一筆任務紀錄"""
+    async def process_video(self, input_path: Path, output_dir: Path,
+                            review: bool = False, use_review: bool = False) -> dict:
+        """
+        處理單支影片；每次處理都建一筆任務紀錄
+
+        review: 翻譯完就停下來，產生校稿檔，不配音也不上傳
+        use_review: 用改好的校稿檔配音，不再呼叫 ASR 與翻譯
+        """
         video_name = input_path.stem
         input_key = str(input_path.resolve())
         task_id = create_task(input_key, self.target_lang).id
@@ -181,14 +193,29 @@ class VideoDubPipeline:
             if not has_video:
                 logger.info("  輸入檔沒有影像，只輸出配音與字幕，不合成影片也不上傳")
 
-            update_task_status(task_id, TaskStatus.PROCESSING, "ASR 進行中")
-            logger.info("步驟 1/5: ASR 轉錄中...")
             cache = ResumeCache(settings.cache_dir, input_path, self.target_lang)
-            segments = await self._transcribe(input_path, cache)
+            review_file = review_path(output_dir, video_name, self.target_lang)
+            if use_review:
+                bilingual = read_review(review_file)
+                logger.info(f"步驟 1、2/5: 使用校稿檔，共 {len(bilingual)} 段（{review_file}）")
+            else:
+                if review and review_file.exists():
+                    # 裡面可能有改到一半的譯文，不能蓋掉
+                    raise RuntimeError(f"校稿檔已經存在，沒有覆蓋: {review_file}（要重新產生請先刪除它）")
+                update_task_status(task_id, TaskStatus.PROCESSING, "ASR 進行中")
+                logger.info("步驟 1/5: ASR 轉錄中...")
+                segments = await self._transcribe(input_path, cache)
 
-            update_task_status(task_id, TaskStatus.PROCESSING, "翻譯進行中")
-            logger.info("步驟 2/5: 翻譯中...")
-            bilingual = await self._translate(segments, cache)
+                update_task_status(task_id, TaskStatus.PROCESSING, "翻譯進行中")
+                logger.info("步驟 2/5: 翻譯中...")
+                bilingual = await self._translate(segments, cache)
+
+            if review:
+                write_review(bilingual, review_file, format_srt_time)
+                logger.info(f"校稿檔: {review_file}；改好後用 --use-review 繼續")
+                # 不算完成：目錄監控與上傳都還要處理這支影片
+                update_task_status(task_id, TaskStatus.PENDING, "等待校稿")
+                return {"success": True, "review_file": str(review_file)}
 
             logger.info("步驟 3/5: 產生字幕檔...")
             srt_path = output_dir / f"{video_name}.{self.target_lang}.srt"
@@ -210,6 +237,7 @@ class VideoDubPipeline:
                 if not self.muxer.mux(
                     video_path=input_path, audio_path=dub_audio_path,
                     subtitle_path=ass_path if self.hard_subtitles else srt_path, output_path=final_video,
+                    keep_original_audio=self.keep_original_audio, background_volume=self.background_volume,
                 ):
                     raise RuntimeError("ffmpeg 合成失敗")
                 uploads = await self._upload(task_id, input_key, video_name, final_video)
@@ -381,7 +409,33 @@ def collect_videos(input_path: Path) -> List[Path]:
     return [input_path]
 
 
-async def main():
+def log_summary(results: List[tuple]) -> bool:
+    """列出每支影片的結果；全部成功（含上傳）才回傳 True"""
+    all_ok = True
+    logger.info(f"處理結果（共 {len(results)} 支）:")
+    for video, result in results:
+        upload_errors = [f"{platform} 上傳失敗: {upload['error']}"
+                         for platform, upload in result.get("uploads", {}).items() if upload.get("error")]
+        if not result["success"]:
+            logger.error(f"  失敗  {video.name}: {result['error']}")
+        elif upload_errors:
+            logger.error(f"  已配音，未上傳  {video.name}: {'；'.join(upload_errors)}")
+        else:
+            output = result.get("review_file") or result.get("output_video") or result.get("dub_audio")
+            logger.info(f"  完成  {video.name} → {output}")
+        all_ok = all_ok and result["success"] and not upload_errors
+    return all_ok
+
+
+def volume(value: str) -> float:
+    number = float(value)
+    if not 0 <= number <= 1:
+        raise argparse.ArgumentTypeError("要在 0 到 1 之間")
+    return number
+
+
+async def main() -> int:
+    """回傳結束碼：0 全部成功，1 有影片失敗或沒有可處理的檔案"""
     parser = argparse.ArgumentParser(description="Video Dub Pipeline")
     parser.add_argument("--input", "-i", required=True, help="輸入影片路徑或目錄")
     parser.add_argument("--output", "-o", default=settings.output_dir, help="輸出目錄")
@@ -394,6 +448,13 @@ async def main():
                         help="Bilibili 版權類型：original=自製，repost=轉載（預設 BILIBILI_COPYRIGHT）")
     parser.add_argument("--bilibili-source", default=None,
                         help="Bilibili 轉載來源，例如原影片網址（預設 BILIBILI_SOURCE）")
+    parser.add_argument("--background-volume", type=volume, default=None,
+                        help="原片聲音墊在配音底下的音量 0～1，0=不要（預設 BACKGROUND_VOLUME）")
+    parser.add_argument("--keep-original-audio", action=argparse.BooleanOptionalAction, default=None,
+                        help="原片聲音另存成第二條音軌（預設 KEEP_ORIGINAL_AUDIO）")
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--review", action="store_true", help="翻譯完先停，產生 .review.srt 校稿檔")
+    stage.add_argument("--use-review", action="store_true", help="用改好的 .review.srt 配音")
     args = parser.parse_args()
 
     setup_logging()
@@ -406,13 +467,21 @@ async def main():
         target_lang=args.lang, hard_subtitles=args.hard_subs,
         upload_platforms=[p.strip() for p in args.upload.split(",") if p.strip()], model=args.model,
         bilibili_copyright=args.bilibili_copyright, bilibili_source=args.bilibili_source,
+        background_volume=args.background_volume, keep_original_audio=args.keep_original_audio,
     )
+    results = []
     try:
-        for video in collect_videos(Path(args.input)):
-            await pipeline.process_video(video, output_dir)
+        videos = collect_videos(Path(args.input))
+        if not videos:
+            logger.error(f"{args.input} 裡沒有可處理的影片（支援 {'、'.join(sorted(VIDEO_EXTS))}）")
+            return 1
+        for video in videos:
+            results.append((video, await pipeline.process_video(
+                video, output_dir, review=args.review, use_review=args.use_review)))
     finally:
         await pipeline.close()
+    return 0 if log_summary(results) else 1
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    sys.exit(asyncio.run(main()))
