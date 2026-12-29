@@ -88,6 +88,8 @@ start.bat        # Windows
 
 ## 使用 🎮
 
+下面是 Windows 的路徑。在 Linux 上，請把 `.venv/Scripts/python` 換成 `.venv/bin/python`。
+
 ```bash
 # 處理目錄內所有影片（或指定單一檔案）
 .venv/Scripts/python -m src.pipeline --input videos/input --lang zh-TW --upload youtube,bilibili
