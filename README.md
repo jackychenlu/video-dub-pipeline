@@ -9,6 +9,8 @@
   <img src="https://img.shields.io/badge/%E6%8E%88%E6%AC%8A-MIT-30363d?style=for-the-badge" alt="授權: MIT">
 </p>
 
+<h3><a href="README.en.md">English</a> | 繁體中文</h3>
+
 把外語影片變成<b>雙語字幕、中文配音</b>的版本，<br>
 並上傳 YouTube／Bilibili。
 
@@ -230,11 +232,3 @@ tests/             單元測試（假 HTTP 伺服器，不需要真的 API 服�
 ## 授權 📝
 
 MIT License，見 [LICENSE](LICENSE)。
-
-## English summary
-
-video-dub-pipeline turns foreign-language videos into versions with bilingual
-subtitles and Chinese voice-over, then uploads to YouTube/Bilibili. ASR,
-translation and TTS all call an OpenAI-compatible API (configured via
-`API_BASE_URL`/`API_KEY` in `config/.env`); no local models or GPU needed.
-ffmpeg muxes the result and SQLite prevents duplicate uploads. MIT licensed.
