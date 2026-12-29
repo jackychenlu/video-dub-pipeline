@@ -42,6 +42,7 @@ flowchart TD
     B --> C["翻譯<br>套用術語表"]
     C --> S["雙語字幕<br>.srt、.ass"]
     C -.->|"--review"| R["校稿檔<br>你改好再繼續"]
+    R -.->|"--use-review"| S
     R -.->|"--use-review"| D
     C --> D["語音合成<br>照字幕時間排好"]
     S --> M["ffmpeg 合成<br>videos/output/"]
